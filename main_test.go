@@ -121,7 +121,7 @@ func BenchmarkLargePolicy(b *testing.B) {
 
 func TestEmbedPage(t *testing.T) {
 	page, err := embedPage("")
-	if err != nil || strings.Count(string(page), "<iframe ") != 20 {
+	if err != nil || strings.Count(string(page), "<iframe ") != 20 || strings.Count(string(page), "autoplay muted loop playsinline controls") != 20 {
 		t.Fatal("missing default embeds", err)
 	}
 	for _, bad := range []string{"dQw4w9WgXcQ", "//example.org", "https://example.org,", "javascript:alert(1)", "https://user@example.com", "https:///empty", "http://example.org"} {
@@ -138,7 +138,7 @@ func TestEmbedPage(t *testing.T) {
 	html := string(page)
 	src := "src=\"https://example.org/embed?a=1&amp;b=2#part\""
 	middle := strings.Index(html, "src=\""+video+"\"")
-	if strings.Count(html, src) != 2 || strings.Index(html, src) >= middle || strings.LastIndex(html, src) <= middle {
+	if strings.Contains(html, "srcdoc=") || strings.Count(html, src) != 2 || strings.Index(html, src) >= middle || strings.LastIndex(html, src) <= middle {
 		t.Fatal("mixed target order or escaping")
 	}
 }

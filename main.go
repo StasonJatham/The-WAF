@@ -14,6 +14,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"html"
 	"html/template"
 	"math/bits"
 	"net"
@@ -50,7 +51,7 @@ func embedPage(targets string) ([]byte, error) {
 	if strings.TrimSpace(targets) == "" {
 		targets = strings.TrimSuffix(strings.Repeat(demoTarget+",", 20), ",")
 	}
-	type frame struct{ Src, Label string }
+	type frame struct{ Src, Label, VideoSrc string }
 	var frames []frame
 	for i, item := range strings.Split(targets, ",") {
 		raw := strings.TrimSpace(item)
@@ -58,7 +59,14 @@ func embedPage(targets string) ([]byte, error) {
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " \t\r\n\\") {
 			return nil, fmt.Errorf("BLOCK_TARGETS entry %d must be an absolute HTTPS URL without credentials", i+1)
 		}
-		frames = append(frames, frame{u.String(), u.Host})
+		f := frame{Src: u.String(), Label: u.Host}
+		switch strings.ToLower(path.Ext(u.Path)) {
+		case ".webm", ".mp4", ".m4v", ".ogv":
+			// srcdoc is parsed twice. Escape the inner attribute before html/template
+			// escapes the surrounding document attribute.
+			f.VideoSrc = html.EscapeString(f.Src)
+		}
+		frames = append(frames, f)
 	}
 	t, err := template.New("fobidden").Parse(string(testPage))
 	if err != nil {

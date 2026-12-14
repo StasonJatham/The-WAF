@@ -133,6 +133,8 @@ BLOCK_TARGETS=https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flow
 
 `BLOCK_TARGETS` accepts only absolute HTTPS URLs without credentials. Use the provider’s iframe source URL, not a video ID or a watch page. Each entry creates one iframe in order, including duplicates. The example uses the same video twice and a placeholder URL once. Replace the placeholder with a real embed URL. Encode literal commas as `%2C`. Blank settings default to 20 copies of the MDN sample video.
 
+Direct `.mp4`, `.webm`, `.m4v` and `.ogv` videos start muted and loop as their frames load. Each player has pause and audio controls. For hosted players, supply the provider’s HTTPS embed URL with its supported autoplay and mute options. The page grants iframe autoplay permission. The browser and provider decide whether playback starts.
+
 Use trusted embed URLs only. Visitors’ browsers load frames directly as they approach the viewport. Each frame has a direct link because sites can disallow framing or require features the sandbox restricts. Use [localhost for the demo](http://localhost:8080/fobidden). Invalid entries stop startup. The list applies to every block when `BLOCK_PAGE=fobidden`. The default page loads no external resources.
 
 ## Rule examples
