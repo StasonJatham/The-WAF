@@ -7,11 +7,12 @@
   <a href=".env.example">Example .env</a> ·
   <a href="#rule-editor-and-request-debugger">Editor</a> ·
   <a href="#proxy-your-application">Proxy setup</a> ·
+  <a href="#traffic-protection">Protection</a> ·
   <a href="#rule-examples">Examples</a> ·
   <a href="#settings">Settings</a>
 </p>
 
-The WAF checks incoming requests against a compiled set of rules. The first match returns a **403** page. Everything else goes to your application. Build rules visually, test them against a simulated request, and save changes without restarting the proxy.
+The WAF checks incoming requests against a compiled set of rules. The first custom rule match returns a **403** page. Built-in URI checks start in monitor mode. Optional rate and repeat-offender limits can also stop requests. Build rules visually, test them against a simulated request, and save changes without restarting the proxy.
 
 ![The WAF rule builder with a POST request to /demo/private matching rule 2](docs/screenshots/editor.png)
 
@@ -140,7 +141,7 @@ For **a containerized proxy**, [attach its Docker network](#shared-docker-networ
 
 Preserve the original Host, method, path and query string. Reload the central proxy and keep the editor port 9090 out of public routes.
 
-**What stays transparent?** Visitors keep the same URL. This is an inline HTTP proxy. It requires the central proxy to decrypt HTTPS and forward requests. With this setup, `ip.src` sees the central proxy peer, `ssl` is false and `http.request.scheme` is `http`. Forwarded headers do not change those rule fields. Check [Caddy’s forwarded header defaults](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) if your app depends on the original IP or scheme.
+**What stays transparent?** Visitors keep the same URL. This is an inline HTTP proxy. It requires the central proxy to decrypt HTTPS and forward requests. With this setup, `ip.src` sees the central proxy peer, `ssl` is false and `http.request.scheme` is `http`. Forwarded headers do not change those fields by default. Configure [trusted proxies](#traffic-protection) before using per-client controls here. Check [Caddy’s forwarded header defaults](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) if your app depends on the original IP or scheme.
 
 ### Shared Docker networks
 
@@ -180,6 +181,52 @@ docker run --rm --name thewaf -p 127.0.0.1:8080:8080 \
 ```
 
 For a read-only policy add `-v "$PWD/config:/etc/caddy/policy:ro"` before the image name. To enable persistent visual editing instead, use `-e WAF_UI_SECRET -p 127.0.0.1:9090:9090 -v "$PWD/config:/etc/caddy/policy"` with the secret exported in your shell. Make the directory writable by the runtime user (UID 65534 in the standalone image, or specify `--user`). Without a mount, edits survive a restart but disappear when the container is replaced.
+
+## Traffic protection
+
+Start with the defaults in [.env.example](.env.example). Apply changes with `docker compose up -d --build` and review `docker compose logs -f waf`. The editor and debugger manage custom block rules only. The settings below apply to live traffic and require container recreation.
+
+**Check client identity first.** By default `ip.src`, rate limits, repeat-offender counters and logs use the direct peer. Behind a proxy or Docker NAT, multiple visitors may share that address. Confirm the logged IP with a sample blocked request before enabling limits. When a trusted proxy appends or replaces `X-Forwarded-For`, set `WAF_TRUSTED_PROXIES` to its exact comma-separated CIDRs (for example `192.0.2.10/32`). Keep the listener private. The WAF reads the chain from the right and stops at the first untrusted IP. Never trust a shared network containing untrusted clients. This setting does not change TLS detection or upstream forwarding.
+
+### Standard URI checks
+
+`WAF_STANDARD=monitor` logs suspicious requests and lets them continue. Use `off` to skip these checks or `block` to return 403 after reviewing normal traffic. Custom rules still block in monitor mode. Use an optional Wirefilter expression to limit inspection, for example to exclude documentation where users search for code.
+
+```dotenv
+WAF_STANDARD=monitor
+WAF_STANDARD_RULE='not starts_with(http.request.uri.path, "/docs/")'
+```
+
+Checks look for parent-directory traversal, sensitive files, script markup, SQL UNION SELECT patterns and NUL bytes in the original path and query and up to three percent-decoded copies. The upstream URI is unchanged. Components over 32 KiB produce a monitor-only `inspection_limit` event. Request bodies are outside this coverage.
+
+These are narrow signals related to the [OWASP Top 10](https://owasp.org/Top10/2025/). They cannot verify access control, application logic or software dependencies. This project does not ship the OWASP Core Rule Set. Review [false positives and tuning](https://coreruleset.org/docs/2-how-crs-works/2-3-false-positives-and-tuning/) before enforcement.
+
+### Rate limits and repeat offenders
+
+All three thresholds default to zero (disabled). This example limits each client to 30 login submissions per minute. Leave `WAF_RATE_RULE` empty to count all requests.
+
+```dotenv
+WAF_RATE_PER_MINUTE=30
+WAF_RATE_RULE='http.request.method eq "POST" and http.request.uri.path eq "/login"'
+WAF_GRAY_AFTER=5
+WAF_BLACK_AFTER=10
+```
+
+- Each client has a fixed 60-second window starting on its first counted request. Extra requests return **429** with `Retry-After`.
+- Custom and standard blocks and rate denials each count as one strike. Monitor events and upstream responses add none. The rate scope only controls counting toward the minute limit.
+- At the gray threshold, subsequent requests across **all routes** receive **429** for 30 seconds. Each new strike after expiry doubles the duration up to one hour. Requests during a penalty never extend it.
+- At the black threshold, subsequent requests receive **403** for one hour. When enabled, this threshold must exceed the gray threshold. Strikes reset after an hour without a new strike.
+- Each process keeps up to 65,536 client entries in memory, evicting the least recently used first. Restarting clears state. Replicas have independent counters.
+
+### JSON security events
+
+The WAF writes one JSON object per monitored or denied request to stderr. Set `WAF_LOG_ENDPOINT=https://logs.example.org/events` to also POST each object as `application/json`. Set `WAF_LOG_TOKEN` for optional Bearer authentication. Use a separate collector outside the protected route and keep its token private.
+
+```json
+{"time":"2026-12-14T12:00:00Z","level":"INFO","msg":"waf.request","action":"block","client_ip":"192.0.2.5","method":"POST","reason":"rate_limit","status":429,"retry_after":45}
+```
+
+Events include the client IP and omit raw URLs, headers, cookies and bodies. Custom matches include a rule number. Remote delivery is best effort with a 512-event queue, a two-second timeout, no redirects and no retries. Failed or dropped deliveries are counted in `delivery_failures` on the next event. Pending deliveries can be lost on shutdown.
 
 ## Settings
 
@@ -270,6 +317,9 @@ Edit [config/rules.txt](config/rules.txt). Use one block expression per line. Bl
 | --- | --- |
 | Block a path and its descendants | `http.request.uri.path matches r"^/private(/.*)?$"` |
 | Restrict a method on one route | `http.request.method eq "POST" and http.request.uri.path eq "/demo/private"` |
+| Match a named cookie | `any(http.request.cookies["App.Mode"][*] eq "preview")` |
+| Combine a custom header and negated cookie | `any(http.request.headers["x-plan"][*] eq "trial") and not any(http.request.cookies["theme"][*] eq "dark")` |
+| Combine alternatives | `(http.request.method eq "PUT" or http.request.method eq "DELETE") and http.request.uri.path eq "/preview"` |
 | Match any value of a repeated header | `any(http.request.headers["x-waf-test"][*] eq "block")` |
 | Match an exact path on one host | `http.host eq "app.example.org" and http.request.uri.path eq "/preview"` |
 | Match an example IP range | `ip.src in {192.0.2.0/24}` |
@@ -289,11 +339,11 @@ Empty policies, unknown fields, unsupported functions and invalid regexes fail s
 
 This implements a subset of the [Rules language](https://developers.cloudflare.com/ruleset-engine/rules-language/). Wirefilter parses and compiles comparisons, logical expressions, sets, CIDRs, wildcards and regexes at startup. The middleware passes only fields referenced by the policy in one call per request.
 
-- Request fields include `http.host`, `http.user_agent`, `http.cookie`, `http.referer`, `ssl`, and `ip.src` (direct peer, including Docker or a proxy).
-- Under `http.request.` the fields are `method`, `scheme`, `version`, `full_uri`, `uri`, `uri.path`, `uri.query`, `uri.args` and `headers`. The URI, path and query also have `raw.` variants.
+- Request fields include `http.host`, `http.user_agent`, `http.cookie`, `http.referer`, `ssl`, and `ip.src` (direct peer unless trusted proxies are configured).
+- Under `http.request.` the fields are `method`, `scheme`, `version`, `full_uri`, `uri`, `uri.path`, `uri.query`, `uri.args`, `headers` and `cookies`. The URI, path and query also have `raw.` variants.
 - Functions include ASCII `lower` and `upper`, byte `len`, `starts_with`, `ends_with`, `any` and `all`.
-- Header keys are lowercase. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
-- No body inspection, Cloudflare scores, managed lists, managed rules, challenge actions or response phases. Only the block action is implemented.
+- Header keys are lowercase. Cookie names are case-sensitive and repeated values are preserved. In the debugger enter a `Cookie: App.Mode=preview` header. The builder supports AND, OR and NOT. Use expression mode for explicit grouping. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
+- No body inspection, Cloudflare scores, managed lists, managed rules, challenge actions or response phases. Editor rules always block.
 
 ## Browser checks
 

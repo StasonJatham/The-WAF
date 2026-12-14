@@ -21,6 +21,7 @@ const FIELDS: &[&str] = &[
     "raw.http.request.uri.path",
     "raw.http.request.uri.query",
     "raw.http.request.uri",
+    "http.request.cookies",
 ];
 
 struct Rules {
@@ -36,7 +37,7 @@ fn compile(source: &str) -> Result<Rules, String> {
         let ty = match name {
             "ip.src" => Type::Ip,
             "ssl" => Type::Bool,
-            "http.request.headers" | "http.request.uri.args" => Type::map(Type::array(Type::Bytes)),
+            "http.request.headers" | "http.request.uri.args" | "http.request.cookies" => Type::map(Type::array(Type::Bytes)),
             _ => Type::Bytes,
         };
         b.add_field(name, ty).unwrap();
@@ -242,7 +243,7 @@ fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
                     .ok()?,
             ),
             "ssl" => LhsValue::Bool(number(&mut buf) != 0),
-            "http.request.headers" | "http.request.uri.args" => {
+            "http.request.headers" | "http.request.uri.args" | "http.request.cookies" => {
                 let mut m = TypedMap::new();
                 for _ in 0..number(&mut buf) {
                     let k = read(&mut buf);

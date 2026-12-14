@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -37,6 +38,7 @@ var logo []byte
 type WAF struct {
 	File   string `json:"file"`
 	editor *editor
+	guard  *protection
 	page   []byte
 	handle unsafe.Pointer
 	mask   uint64
@@ -70,6 +72,10 @@ func (w *WAF) Provision(caddy.Context) error {
 	if err := w.compile(data); err != nil {
 		return err
 	}
+	if err := w.configure(); err != nil {
+		w.Cleanup()
+		return err
+	}
 	if key := os.Getenv("WAF_UI_SECRET"); key != "" {
 		if err := w.startEditor(key, string(data)); err != nil {
 			w.Cleanup()
@@ -99,6 +105,18 @@ func (w *WAF) Cleanup() error {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.closed = true
+	}
+	if p := w.guard; p != nil {
+		if p.scope != nil {
+			p.scope.Cleanup()
+		}
+		if p.standardScope != nil {
+			p.standardScope.Cleanup()
+		}
+		if p.logs != nil && p.logs.done != nil {
+			close(p.logs.done)
+		}
+		w.guard = nil
 	}
 	if w.handle != nil {
 		C.waf_free(w.handle)
@@ -147,14 +165,7 @@ func normalize(r *http.Request) string {
 				out.WriteByte(raw[i])
 				continue
 			}
-			hi := strings.IndexByte(hex, raw[i+1])
-			lo := strings.IndexByte(hex, raw[i+2])
-			if hi < 0 {
-				hi = strings.IndexByte("0123456789abcdef", raw[i+1])
-			}
-			if lo < 0 {
-				lo = strings.IndexByte("0123456789abcdef", raw[i+2])
-			}
+			hi, lo := hexDigit(raw[i+1]), hexDigit(raw[i+2])
 			if hi < 0 || lo < 0 {
 				out.WriteByte('%')
 				continue
@@ -181,6 +192,9 @@ func normalize(r *http.Request) string {
 var pool = sync.Pool{New: func() any { b := make(buffer, 0, 512); return &b }}
 
 func (w *WAF) match(r *http.Request) int {
+	return w.matchIP(r, "")
+}
+func (w *WAF) matchIP(r *http.Request, ip string) int {
 	b := pool.Get().(*buffer)
 	*b = (*b)[:0]
 	scheme := "http"
@@ -234,9 +248,11 @@ func (w *WAF) match(r *http.Request) int {
 				b.str(r.Proto)
 			}
 		case 11:
-			ip, _, err := net.SplitHostPort(r.RemoteAddr)
-			if err != nil {
-				ip = r.RemoteAddr
+			if ip == "" {
+				ip, _, _ = net.SplitHostPort(r.RemoteAddr)
+				if ip == "" {
+					ip = r.RemoteAddr
+				}
 			}
 			b.str(ip)
 		case 12:
@@ -261,6 +277,12 @@ func (w *WAF) match(r *http.Request) int {
 			b.str(r.URL.EscapedPath())
 		case 17:
 			b.str(r.RequestURI)
+		case 18:
+			cookies := make(map[string][]string)
+			for _, c := range r.Cookies() {
+				cookies[c.Name] = append(cookies[c.Name], c.Value)
+			}
+			b.pairs(cookies, false)
 		}
 	}
 	result := int(C.waf_check(w.handle, unsafe.Pointer(unsafe.SliceData(*b)), C.size_t(len(*b))))
@@ -271,18 +293,39 @@ func (w *WAF) match(r *http.Request) int {
 }
 
 func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	p := w.guard
+	ip := ""
+	if p != nil && (p.clients != nil || len(p.trusted) > 0) {
+		ip = p.identity(r)
+	}
 	e := w.editor
 	if e != nil {
 		e.mu.RLock()
 	}
-	result := w.match(r)
+	result := w.matchIP(r, ip)
 	if e != nil {
 		e.mu.RUnlock()
 	}
-	switch {
-	case result == 0:
+	d := decision{}
+	if result > 0 {
+		d = decision{status: 403, reason: "rule", rule: result}
+	}
+	if result < 0 {
+		d = decision{status: 400, reason: "evaluation_error"}
+	}
+	if p != nil {
+		d = p.evaluate(r, ip, d)
+	}
+	if d.retry > 0 {
+		out.Header().Set("Retry-After", strconv.Itoa(d.retry))
+		out.Header().Set("Cache-Control", "no-store")
+	}
+	switch d.status {
+	case 0:
 		return next.ServeHTTP(out, r)
-	case result > 0:
+	case 429:
+		http.Error(out, "Too many requests", 429)
+	case 403:
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		out.Header().Set("Cache-Control", "no-store")
 		out.WriteHeader(http.StatusForbidden)

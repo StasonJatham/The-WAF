@@ -184,15 +184,15 @@ details label{margin-top:10px}
 </section>
 <section>
 <h2>Request debugger</h2>
-<p>Simulate a request locally. No traffic goes to the URL.</p>
+<p>Test editor rules locally. Standard checks and rate limits stay out of this simulation.</p>
 <div id="request">
 <label>Method<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
 <label>Request URL<input id="url" type="url" value="https://example.com/fobidden"></label>
 <button id="test" class="primary" disabled>Test request</button>
 </div>
-<details><summary>Client IP and headers</summary>
+<details><summary>Client IP, cookies and headers</summary>
 <label>Client IP<input id="ip" value="192.0.2.1"></label>
-<label>Headers · one per line<textarea id="headers" rows="2" placeholder="X-Waf-Test: block" spellcheck="false"></textarea></label>
+<label>Headers · one per line<textarea id="headers" rows="2" placeholder="Cookie: theme=dark&#10;X-Waf-Test: block" spellcheck="false"></textarea></label>
 </details>
 <div role="status" id="result"></div>
 </section>
@@ -206,7 +206,7 @@ const ui=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.i
 const fields={
  'http.request.uri.path':'URI path','http.request.method':'Method','http.host':'Hostname',
  'http.request.uri.query':'Query string','http.request.uri':'URI','http.request.full_uri':'Full URL',
- 'http.user_agent':'User agent','http.cookie':'Cookie','http.referer':'Referer',
+ 'http.user_agent':'User agent','http.cookie':'All cookies','cookie':'Cookie','http.referer':'Referer',
  'http.request.scheme':'Scheme','http.request.version':'HTTP version','ip.src':'Client IP','header':'Header'
 }
 const operators={eq:'equals',ne:'does not equal',contains:'contains',matches:'matches regex',wildcard:'wildcard','strict wildcard':'strict wildcard'}
@@ -260,7 +260,7 @@ function load(){
 function describe(text){
  const rows=parse(text)
  if(!rows)return text||'Empty expression'
- return rows.map((r,i)=>(i?' '+r.join.toUpperCase()+' ':'')+(r.name||fields[r.field])+' '+operators[r.op]+' '+(r.value||'""')).join('')
+ return rows.map((r,i)=>(i?' '+r.join.toUpperCase()+' ':'')+(r.neg?'NOT ':'')+(r.name||fields[r.field])+' '+operators[r.op]+' '+(r.value||'""')).join('')
 }
 function list(){
  ui.count.textContent='Rules ('+indices.length+')'
@@ -316,16 +316,17 @@ function parse(text){
  let s=text.trim()
  if(s.startsWith('(')&&s.endsWith(')'))s=s.slice(1,-1).trim()
  const rows=[]
- const re=/(?:^| (and|or) )(?:([a-z._]+)|any\(http\.request\.headers\["([a-z0-9_-]+)"\]\[\*\]) (eq|ne|contains|matches|strict wildcard|wildcard) (r?"(?:[^"\\]|\\.)*"|[a-fA-F0-9:.]+)/y
+ const re=/(?:^| (and|or) )(?<neg>not )?(?:([a-z._]+)|any\(http\.request\.(headers|cookies)\["([A-Za-z0-9_.-]+)"\]\[\*\]) (eq|ne|contains|matches|strict wildcard|wildcard) (r?"(?:[^"\\]|\\.)*"|[a-fA-F0-9:.]+)/y
  while(re.lastIndex<s.length){
   const m=re.exec(s)
   if(!m)return null
-  const field=m[3]?'header':m[2],op=m[4]
-  if(m[3]){
+  const field=m[4]?m[4].slice(0,-1):m[3],op=m[6]
+  if(m[4]){
+   if(field==='header'&&m[5]!==m[5].toLowerCase())return null
    if(s[re.lastIndex]!==')')return null
    re.lastIndex++
-  }else if(!Object.hasOwn(fields,field)||field==='header')return null
-  let value=m[5]
+  }else if(!Object.hasOwn(fields,field)||['header','cookie'].includes(field))return null
+  let value=m[7]
   if(field==='ip.src'){
    if(!['eq','ne'].includes(op)||value.includes('"'))return null
   }else if(value.startsWith('r"')){
@@ -334,9 +335,9 @@ function parse(text){
   }else{
    if(!value.startsWith('"'))return null
    try{value=JSON.parse(value)}catch{return null}
-   if(JSON.stringify(value)!==m[5]||/[\r\n]/.test(value))return null
+   if(JSON.stringify(value)!==m[7]||/[\r\n]/.test(value))return null
   }
-  rows.push({join:m[1],field,op,value,name:m[3]})
+  rows.push({join:m[1],field,op,value,name:m[5],neg:!!m.groups.neg})
  }
  return rows.length?rows:null
 }
@@ -353,7 +354,11 @@ function control(row,label,opts,value,change){
 function build(){
  ui.conditions.replaceChildren()
  parts.forEach((part,i)=>{
-  if(i)control(ui.conditions,'Join',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()}).className='join'
+  const logic=document.createElement('div')
+  logic.className='row'
+  ui.conditions.append(logic)
+  if(i)control(logic,'Join',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()}).className='join'
+  control(logic,'Condition',{yes:'Match',no:'NOT'},part.neg?'no':'yes',v=>{part.neg=v==='no';compose()})
   const row=document.createElement('div')
   row.className='condition'
   ui.conditions.append(row)
@@ -370,7 +375,7 @@ function build(){
    remove.onclick=()=>{parts.splice(i,1);build();compose()}
    row.append(remove)
   }
-  if(part.field==='header')control(ui.conditions,'Header name',null,part.name,v=>{part.name=v;compose()})
+  if(['header','cookie'].includes(part.field))control(ui.conditions,part.field==='header'?'Header name':'Cookie name',null,part.name,v=>{part.name=v;compose()})
  })
 }
 function compose(){
@@ -379,8 +384,9 @@ function compose(){
   if(p.field==='ip.src')val=p.value
   else if(p.op==='matches'&&!p.value.includes('"'))val='r"'+p.value+'"'
   const cmp=' '+p.op+' '+val
-  const expr=p.field==='header'?'any(http.request.headers['+JSON.stringify(p.name.trim().toLowerCase())+'][*]'+cmp+')':p.field+cmp
-  return (i?' '+p.join+' ':'')+expr
+  const name=p.field==='header'?p.name.trim().toLowerCase():p.name?.trim()
+  const expr=['header','cookie'].includes(p.field)?'any(http.request.'+p.field+'s['+JSON.stringify(name)+'][*]'+cmp+')':p.field+cmp
+  return (i?' '+p.join+' ':'')+(p.neg?'not ':'')+expr
  }).join('')
  changed()
 }
@@ -444,6 +450,9 @@ function validate(){
   const text=lines[line].trim()
   if(!text||text.startsWith('#')||/[\r\n]/.test(lines[line])){
    invalid(indices.indexOf(line),'Enter one expression on a single line.');return
+  }
+  if(text.includes('http.request.cookies[""]')){
+   invalid(indices.indexOf(line),'Enter a cookie name.');return
   }
   if(text.includes('http.request.headers[""]')){
    invalid(indices.indexOf(line),'Enter a header name.');return
@@ -519,7 +528,7 @@ ui.test.onclick=async()=>{
   const policy=dirty()||!revision?{Source:source()}:{Revision:revision}
   const n=await api('test',{...policy,URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
   if(id!==debugID)return
-  message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed · No rules matched',!!n)
+  message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed by editor rules · No match',!!n)
   if(n&&n!==current+1){
    const open=document.createElement('button')
    open.textContent='View rule '+n
