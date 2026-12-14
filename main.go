@@ -10,17 +10,21 @@ void waf_free(void*);
 import "C"
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"golang.org/x/net/http/httpguts"
 	"math/bits"
 	"net"
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/caddyserver/caddy/v2"
@@ -36,12 +40,14 @@ func main() { caddycmd.Main() }
 var logo []byte
 
 type WAF struct {
-	File   string `json:"file"`
-	editor *editor
-	guard  *protection
-	page   []byte
-	handle unsafe.Pointer
-	mask   uint64
+	File         string `json:"file"`
+	editor       *editor
+	guard        *protection
+	settings     protectionSettings
+	settingsFile string
+	page         []byte
+	handle       unsafe.Pointer
+	mask         uint64
 }
 
 func init() {
@@ -85,9 +91,41 @@ func (w *WAF) Provision(caddy.Context) error {
 	return nil
 }
 
+// Skip quoted expression literals when checking indexed HTTP field names.
+var mapKey = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|http\.request\.(headers|cookies)\s*\[\s*("(?:[^"\\]|\\.)*")\s*\]`)
+
+func validateKeys(data []byte) error {
+	if !bytes.Contains(data, []byte("http.request.headers")) && !bytes.Contains(data, []byte("http.request.cookies")) {
+		return nil
+	}
+	line := 0
+	for raw := range bytes.SplitSeq(data, []byte("\n")) {
+		line++
+		if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("#")) || !bytes.Contains(raw, []byte("[")) {
+			continue
+		}
+		for _, m := range mapKey.FindAllSubmatch(raw, -1) {
+			if m[1] == nil {
+				continue
+			}
+			name, err := strconv.Unquote(string(m[2]))
+			if err != nil || !httpguts.ValidHeaderFieldName(name) {
+				return fmt.Errorf("waf: line %d: Enter a valid %s name without spaces.", line, strings.TrimSuffix(string(m[1]), "s"))
+			}
+			if string(m[1]) == "headers" && name != strings.ToLower(name) {
+				return fmt.Errorf("waf: line %d: Header names must be lowercase in expressions.", line)
+			}
+		}
+	}
+	return nil
+}
+
 func (w *WAF) compile(data []byte) error {
 	if len(data) == 0 {
 		return fmt.Errorf("empty rules file")
+	}
+	if err := validateKeys(data); err != nil {
+		return err
 	}
 	var msg [4096]C.char
 	var mask C.uint64_t
@@ -293,28 +331,17 @@ func (w *WAF) matchIP(r *http.Request, ip string) int {
 }
 
 func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	p := w.guard
-	ip := ""
-	if p != nil && (p.clients != nil || len(p.trusted) > 0) {
-		ip = p.identity(r)
-	}
 	e := w.editor
 	if e != nil {
 		e.mu.RLock()
 	}
-	result := w.matchIP(r, ip)
+	var now time.Time
+	if w.guard != nil && w.guard.clients != nil {
+		now = time.Now()
+	}
+	d := w.decide(r, w.guard, now)
 	if e != nil {
 		e.mu.RUnlock()
-	}
-	d := decision{}
-	if result > 0 {
-		d = decision{status: 403, reason: "rule", rule: result}
-	}
-	if result < 0 {
-		d = decision{status: 400, reason: "evaluation_error"}
-	}
-	if p != nil {
-		d = p.evaluate(r, ip, d)
 	}
 	if d.retry > 0 {
 		out.Header().Set("Retry-After", strconv.Itoa(d.retry))

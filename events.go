@@ -19,19 +19,25 @@ type events struct {
 	dropped atomic.Uint64
 }
 
-func newEvents() (*events, error) {
+func newEvents(endpoint, token string, live bool) (*events, error) {
 	e := &events{}
 	var dst io.Writer = os.Stderr
-	if endpoint := setting("WAF_LOG_ENDPOINT", ""); endpoint != "" {
+	if endpoint != "" {
 		u, err := httpsURL(endpoint)
-		if err != nil || u.Fragment != "" {
+		if err != nil || u.Fragment != "" || u.Port() == "0" {
 			return nil, errors.New("WAF_LOG_ENDPOINT must be an HTTPS URL without credentials or fragment")
+		}
+		if !live {
+			return nil, nil
 		}
 		e.queue = make(chan []byte, 512)
 		e.done = make(chan struct{})
 		dst = io.MultiWriter(dst, e)
 		client := &http.Client{Transport: http.DefaultTransport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		go e.send(client, endpoint, os.Getenv("WAF_LOG_TOKEN"))
+		go e.send(client, endpoint, token)
+	}
+	if !live {
+		return nil, nil
 	}
 	e.Logger = slog.New(slog.NewJSONHandler(dst, nil))
 	return e, nil

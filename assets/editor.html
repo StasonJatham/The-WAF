@@ -156,6 +156,27 @@ details label{margin-top:10px}
  .head button{padding-inline:7px}
  section{padding:12px}
 }
+#workspace{width:fit-content;margin-top:16px}
+#protectionLayout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(330px,1fr);align-items:start;gap:18px;margin-bottom:32px}
+.panel{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:12px}
+#protectionDebug{position:sticky;top:70px;max-height:calc(100dvh - 84px);overflow:auto}
+#protect :is(input,textarea,select,button){scroll-margin-top:155px}
+#options .row:not(:first-child){border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+#options section{display:grid;gap:12px}
+#options p{margin:0}
+#protectionStatus{position:sticky;top:0;z-index:1;max-height:120px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;background:#e6f4ee;color:var(--green);font-size:14px;border-radius:8px;margin-bottom:14px}
+#protectionStatus.error{background:#ffefeb}
+#options [aria-invalid=true]{border-color:#ad3024}
+.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr));gap:10px}
+#options input[type=checkbox]{display:inline-block;width:18px;min-height:18px;height:18px;vertical-align:middle;accent-color:var(--green);margin:0 8px 0 0}
+#signals label,#clearLabel{cursor:pointer;display:flex;align-items:center;min-height:34px}
+.scopeTools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.scopeTools button{white-space:normal}
+.scopeTools small{margin-right:auto}
+#simulation{margin-top:12px}
+#result{max-height:300px;overflow:auto}
+@media(max-width:930px){#protectionLayout{grid-template-columns:minmax(0,1fr)}#protectionDebug{position:static;max-height:none;overflow:visible}}
+@media(max-width:739px){#workspace{margin:10px 0 2px}#protectionStatus{position:sticky;top:64px;z-index:1;max-height:95px;overflow:auto}}
 </style>
 <nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><button hidden id="logout" class="link">Sign out</button></div></nav>
 <main class="wrap">
@@ -167,6 +188,56 @@ details label{margin-top:10px}
 <button class="primary">Open editor</button>
 </form>
 <div id="app" hidden>
+<div class="tabs" id="workspace"><button id="ruleTab" aria-pressed="true">Firewall rules</button><button id="protectTab" aria-pressed="false">Protection</button></div>
+<div id="protect" hidden>
+<div class="row head"><h1>Protection</h1><span class="spacer"></span><button id="undoProtection">Discard</button><button id="applyProtection" class="primary" disabled>Save<span class="long"> protection</span></button></div>
+<div id="protectionStatus" role="status"></div>
+<div id="protectionLayout">
+<div class="panel" id="options">
+<section>
+<h2>Standard checks</h2>
+<p>Inspect paths and queries through three decoding passes. Monitor logs matches without blocking.</p>
+<label>Action<select id="Mode"><option value="monitor">Monitor</option><option value="block">Block</option><option value="off">Off</option></select></label>
+<div id="signals" class="pairs">
+<label><input type="checkbox" value="traversal">Path traversal</label>
+<label><input type="checkbox" value="sensitive_file">Sensitive files</label>
+<label><input type="checkbox" value="script_markup">Script markup</label>
+<label><input type="checkbox" value="sql_union">SQL UNION SELECT</label>
+<label><input type="checkbox" value="null_byte">Null bytes</label>
+</div>
+<div id="standardScope"></div>
+</section>
+<section>
+<h2>Rate limit</h2>
+<p>Count matching requests per client in a 60-second window. Extra requests return 429.</p>
+<label>Requests per minute · 0 disables<input id="Limit" inputmode="numeric"></label>
+<div id="rateScope"></div>
+</section>
+<section>
+<h2>Repeat offenders</h2>
+<p>Blocked requests and rate denials add strikes. Penalties apply across all routes. Set either threshold to 0 to disable it.</p>
+<div class="pairs"><label>Graylist after (strikes)<input id="Gray" inputmode="numeric"></label><label>Blacklist after (strikes)<input id="Black" inputmode="numeric"></label></div>
+<p>Graylisting returns 429. Each new strike doubles the penalty up to the maximum. Use equal durations for a fixed penalty. Blacklisting returns 403.</p>
+<div class="pairs"><label>First graylist penalty (s)<input id="GraySeconds" inputmode="numeric"></label><label>Graylist maximum (s)<input id="GrayCap" inputmode="numeric"></label><label>Blacklist duration (s)<input id="BlackSeconds" inputmode="numeric"></label></div>
+</section>
+<section>
+<h2>Client identity</h2>
+<p>Leave blank to use the direct peer. Behind a proxy, verify client IPs before applying limits to avoid grouping visitors together.</p>
+<label>Trusted proxy CIDRs<input id="Trusted" spellcheck="false" placeholder="192.0.2.10/32, 2001:db8::1/128"></label>
+</section>
+<section>
+<h2>Security events</h2>
+<p>JSON logs go to stderr. Optionally send a copy to an HTTPS collector.</p>
+<label>Collector URL<input id="Endpoint" type="url" autocomplete="off" placeholder="https://logs.example.org/events"></label>
+<label>Bearer token<input id="Token" type="password" autocomplete="new-password"></label>
+<label id="clearLabel" hidden><input type="checkbox" id="clearToken">Remove saved token</label>
+<p id="tokenHint"></p>
+</section>
+</div>
+<div id="protectionDebug" class="panel"></div>
+</div>
+</div>
+<div id="rulesPane">
 <div class="row head"><div><h1>Firewall rules</h1><p>The first matching rule blocks the request.</p></div><span class="spacer"></span>
 <button id="reset">Discard<span class="long"> changes</span></button><button id="save" class="primary" disabled>Save<span class="long"> changes</span></button></div>
 <div class="grid">
@@ -182,9 +253,10 @@ details label{margin-top:10px}
 <div id="status" role="status"></div><button hidden class="link" id="jump"></button>
 <div class="actions"><button id="up" class="link">↑ <span class="long">Move </span>Up</button><button id="down" class="link">↓ <span class="long">Move </span>Down</button><span class="spacer"></span><button id="remove" class="link danger">Delete<span class="long"> rule</span></button></div>
 </section>
-<section>
+<section id="debuggerPanel">
 <h2>Request debugger</h2>
-<p>Test editor rules locally. Standard checks and rate limits stay out of this simulation.</p>
+<p>Test both drafts together. No upstream calls, live strikes or log delivery.</p>
+<p id="debugHint" class="error" hidden></p>
 <div id="request">
 <label>Method<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
 <label>Request URL<input id="url" type="url" value="https://example.com/fobidden"></label>
@@ -194,8 +266,13 @@ details label{margin-top:10px}
 <label>Client IP<input id="ip" value="192.0.2.1"></label>
 <label>Headers · one per line<textarea id="headers" rows="2" placeholder="Cookie: theme=dark&#10;X-Waf-Test: block" spellcheck="false"></textarea></label>
 </details>
+<details id="simulation"><summary>Repeat requests</summary><div class="pairs">
+<label>Requests (1–100)<input id="repeat" value="1" type="number" min="1" max="100"></label>
+<label>Seconds apart (0–3600)<input id="interval" type="number" min="0" max="3600" value="0"></label>
+</div></details>
 <div role="status" id="result"></div>
 </section>
+</div>
 </div>
 </div>
 </div>
@@ -243,6 +320,7 @@ ui.login.onsubmit=async e=>{
  key=ui.key.value
  try{
   base=await api('rules')
+  setProtection(await api('protection'))
   ui.key.value=''
   ui.login.hidden=true
   ui.app.hidden=ui.logout.hidden=false
@@ -351,17 +429,19 @@ function control(row,label,opts,value,change){
  row.append(wrap)
  return el
 }
-function build(){
- ui.conditions.replaceChildren()
+function build(){draw(ui.conditions,parts,compose,false)}
+function draw(container,parts,compose,scope){
+ const build=()=>draw(container,parts,compose,scope)
+ container.replaceChildren()
  parts.forEach((part,i)=>{
   const logic=document.createElement('div')
   logic.className='row'
-  ui.conditions.append(logic)
+  container.append(logic)
   if(i)control(logic,'Join',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()}).className='join'
   control(logic,'Condition',{yes:'Match',no:'NOT'},part.neg?'no':'yes',v=>{part.neg=v==='no';compose()})
   const row=document.createElement('div')
   row.className='condition'
-  ui.conditions.append(row)
+  container.append(row)
   control(row,'Field',fields,part.field,v=>{
    part.field=v;part.op='eq';part.value='';part.name=''
    build();compose()
@@ -369,17 +449,17 @@ function build(){
   control(row,'Operator',part.field==='ip.src'?{eq:'equals',ne:'does not equal'}:operators,part.op,v=>{part.op=v;compose()})
   const value=control(row,'Value',null,part.value,v=>{part.value=v;compose()})
   value.placeholder=part.field==='ip.src'?'192.0.2.1':'Enter a value'
-  if(parts.length>1){
+  if(scope||parts.length>1){
    const remove=document.createElement('button')
    remove.textContent='×';remove.setAttribute('aria-label','Remove condition '+(i+1))
    remove.onclick=()=>{parts.splice(i,1);build();compose()}
    row.append(remove)
   }
-  if(['header','cookie'].includes(part.field))control(ui.conditions,part.field==='header'?'Header name':'Cookie name',null,part.name,v=>{part.name=v;compose()})
+  if(['header','cookie'].includes(part.field))control(container,part.field==='header'?'Header name':'Cookie name',null,part.name,v=>{part.name=v;compose()})
  })
 }
-function compose(){
- ui.expr.value=parts.map((p,i)=>{
+function expression(parts){
+ return parts.map((p,i)=>{
   let val=JSON.stringify(p.value)
   if(p.field==='ip.src')val=p.value
   else if(p.op==='matches'&&!p.value.includes('"'))val='r"'+p.value+'"'
@@ -388,6 +468,9 @@ function compose(){
   const expr=['header','cookie'].includes(p.field)?'any(http.request.'+p.field+'s['+JSON.stringify(name)+'][*]'+cmp+')':p.field+cmp
   return (i?' '+p.join+' ':'')+(p.neg?'not ':'')+expr
  }).join('')
+}
+function compose(){
+ ui.expr.value=expression(parts)
  changed()
 }
 function mode(visual){
@@ -431,12 +514,158 @@ function changed(){
  if(label)label.textContent=describe(lines[line])
  validate()
 }
+let savedProtection,protectionTimer,protectionVersion=0,protectionValid=false,rulesValid=false,protectionDirty=false
+const fieldsToSave=['Mode','Limit','Gray','Black','GraySeconds','GrayCap','BlackSeconds','Trusted','Endpoint']
+const debugHome=ui.debuggerPanel.parentElement
+function switchPane(protect){
+ ui.rulesPane.hidden=protect
+ ui.protect.hidden=!protect
+ ui.ruleTab.setAttribute('aria-pressed',!protect)
+ ui.protectTab.setAttribute('aria-pressed',protect)
+ const parent=protect?ui.protectionDebug:debugHome
+ parent.append(ui.debuggerPanel)
+ window.scrollTo(0,0)
+}
+ui.ruleTab.onclick=()=>switchPane(false)
+ui.protectTab.onclick=()=>switchPane(true)
+function scopeEditor(container,id,title){
+ const wrap=document.createElement('label')
+ wrap.textContent=title
+ const area=document.createElement('textarea')
+ area.rows=2
+ area.id=id
+ area.spellcheck=false
+ area.placeholder='All requests'
+ wrap.append(area)
+ const rows=document.createElement('div'),tools=document.createElement('div')
+ tools.className='scopeTools'
+ const hint=document.createElement('small')
+ tools.append(hint)
+ function button(text,run){
+  const b=document.createElement('button')
+  b.className='link'
+  b.textContent=text
+  b.onclick=run
+  tools.append(b)
+  return b
+ }
+ let parts
+ function composeScope(){
+  area.value=expression(parts)
+  hint.textContent=parts.length?'':'All requests'
+  checkProtection()
+ }
+ function render(){
+  const manual=parts===null
+  wrap.hidden=!manual
+  rows.hidden=add.hidden=manual
+  hint.textContent=manual?'':parts.length?'':'All requests'
+  toggle.textContent=manual?'Builder':'Expression'
+  if(!manual)draw(rows,parts,composeScope,true)
+  else rows.replaceChildren()
+ }
+ const add=button('＋ Add condition',()=>{
+  parts.push({join:'and',field:'http.request.uri.path',op:'eq',value:''})
+  render()
+  composeScope()
+ })
+ const toggle=button('Expression',()=>{
+  if(parts===null){
+   const parsed=parse(area.value)
+   if(!parsed&&area.value.trim()&&!confirm('Replace this advanced expression with a new condition?'))return
+   parts=parsed||[]
+   render()
+   if(!parsed)composeScope()
+  }else{parts=null;render();area.focus()}
+ })
+ container.append(rows,wrap,tools)
+ return {area,set(text){area.value=text;parts=text.trim()?parse(text):[];render()}}
+}
+const standardScope=scopeEditor(ui.standardScope,'StandardRule','Standard check condition')
+const rateScope=scopeEditor(ui.rateScope,'RateRule','Rate limit condition')
+const checks=[...ui.signals.querySelectorAll('input')]
+function settings(){
+ const cfg=Object.fromEntries(fieldsToSave.map(k=>[k,ui[k].value.trim()]))
+ cfg.StandardRule=standardScope.area.value.trim()
+ cfg.RateRule=rateScope.area.value.trim()
+ cfg.Disabled=checks.filter(c=>!c.checked).map(c=>c.value)
+ return cfg
+}
+function protectionInput(){
+ return {Base:savedProtection.Base,Settings:{...settings(),Token:ui.Token.value},ClearToken:ui.clearToken.checked}
+}
+function setProtection(data){
+ savedProtection=data
+ const cfg=data.Settings
+ for(const k of fieldsToSave)ui[k].value=cfg[k]
+ standardScope.set(cfg.StandardRule)
+ rateScope.set(cfg.RateRule)
+ checks.forEach(c=>c.checked=!cfg.Disabled?.includes(c.value))
+ ui.Token.value=''
+ ui.clearToken.checked=false
+ ui.clearLabel.hidden=!data.HasToken
+ checkProtection(true)
+}
+function enableTest(){
+ ui.test.disabled=!(rulesValid&&protectionValid)
+ ui.debugHint.hidden=rulesValid&&protectionValid
+ ui.debugHint.textContent=ui.test.title=!rulesValid?'Fix firewall rule errors first':!protectionValid?'Fix protection settings first':''
+}
+function checkProtection(reset=false){
+ clearTimeout(protectionTimer)
+ const seq=++protectionVersion
+ clearDebug()
+ const body=protectionInput()
+ if(!reset&&!ui.Token.value&&!ui.clearToken.checked){
+  const cfg=savedProtection.Settings
+  reset=[...fieldsToSave,'StandardRule','RateRule'].every(k=>body.Settings[k]===cfg[k])&&body.Settings.Disabled.join()===(cfg.Disabled||[]).join()
+ }
+ ui.tokenHint.textContent=savedProtection.HasToken?(body.Settings.Endpoint===savedProtection.Settings.Endpoint?'Token stored. Leave blank to keep it.':'Changing the URL removes the old token.'):'Optional. New tokens are stored in the private policy file.'
+ ui.Token.disabled=ui.clearToken.checked
+ if(ui.clearToken.checked)ui.Token.value=body.Settings.Token=''
+ ui.applyProtection.disabled=true
+ protectionDirty=!reset
+ ui.undoProtection.hidden=reset
+ protectionValid=reset
+ enableTest()
+ for(const el of ui.options.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid')
+ if(reset){message(ui.protectionStatus,'Active · Settings validated');return}
+ message(ui.protectionStatus,'Checking settings…')
+ protectionTimer=setTimeout(async()=>{
+  try{
+   await api('protection/validate',body)
+   if(seq!==protectionVersion)return
+   protectionValid=true
+   enableTest()
+   ui.applyProtection.disabled=false
+   message(ui.protectionStatus,'Valid draft · Saving restarts the rate and penalty counters.')
+  }catch(err){
+   if(seq!==protectionVersion)return
+   message(ui.protectionStatus,err.message,true)
+   const field=ui.options.querySelector('input:focus,textarea:focus,select:focus')
+   if(field)field.setAttribute('aria-invalid','true')
+  }
+ },140)
+}
+ui.options.oninput=e=>{if(!e.target.closest('#standardScope,#rateScope')||e.target.tagName==='TEXTAREA')checkProtection()}
+ui.undoProtection.onclick=()=>setProtection(savedProtection)
+ui.applyProtection.onclick=async()=>{
+ if(running||!protectionValid)return
+ running=true
+ ui.app.inert=true
+ try{
+  setProtection(await api('protection/save',protectionInput()))
+  message(ui.protectionStatus,'Saved · Protection active')
+ }catch(err){message(ui.protectionStatus,err.message,true)}
+ finally{running=false;ui.app.inert=false}
+}
+
 function clearDebug(){debugID++;message(ui.result,'')}
 function validate(){
  clearTimeout(timer)
  const id=++version
  clearDebug()
- ui.save.disabled=ui.test.disabled=true
+ ui.save.disabled=true;rulesValid=false;enableTest()
  ui.reset.hidden=!dirty()
  ui.jump.hidden=true
  function invalid(i,text){
@@ -459,7 +688,7 @@ function validate(){
   }
  }
  function ready(){
-  ui.test.disabled=false
+  rulesValid=true;enableTest()
   ui.save.disabled=!dirty()
   message(ui.status,'✓ Rules valid'+(dirty()?' · Unsaved changes':' · Active'))
  }
@@ -526,20 +755,28 @@ ui.test.onclick=async()=>{
  message(ui.result,'Testing…')
  try{
   const policy=dirty()||!revision?{Source:source()}:{Revision:revision}
-  const n=await api('test',{...policy,URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
+  if(!ui.repeat.value||!ui.interval.value||!ui.repeat.checkValidity()||!ui.interval.checkValidity())throw Error('Use 1–100 requests and 0–3600 seconds between requests.')
+  const outcomes=await api('test',{...policy,Settings:settings(),Repeat:Number(ui.repeat.value),Interval:Number(ui.interval.value),URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
   if(id!==debugID)return
-  message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed by editor rules · No match',!!n)
+  const n=outcomes[0].rule
+  const lines=outcomes.map((d,i)=>{
+   const label=d.rule?'Rule '+d.rule+' matched':d.reason.replaceAll('_',' ')
+   const action=d.status?'Blocked '+d.status:d.reason?'Allowed · Monitor':'Allowed'
+   return (outcomes.length>1?(i+1)+'. ':'')+action+(label?' · '+label:'')+(d.retry?' · Retry in '+d.retry+'s':'')
+  })
+  message(ui.result,lines.join('\n'),outcomes.some(d=>d.status))
+
   if(n&&n!==current+1){
    const open=document.createElement('button')
    open.textContent='View rule '+n
-   open.onclick=()=>{current=n-1;reveal();ui.title.scrollIntoView({block:'center'});ui.title.focus({preventScroll:true})}
+   open.onclick=()=>{switchPane(false);current=n-1;reveal();ui.title.scrollIntoView({block:'center'});ui.title.focus({preventScroll:true})}
    ui.result.append(open)
   }
  }catch(err){if(id===debugID)message(ui.result,err.message,true)}
 }
-for(const el of [ui.method,ui.url,ui.ip,ui.headers])el.oninput=clearDebug
+for(const el of [ui.method,ui.url,ui.ip,ui.headers,ui.repeat,ui.interval])el.oninput=clearDebug
 ui.url.onkeydown=e=>{if(e.key==='Enter')ui.test.click()}
 ui.logout.onclick=()=>location.reload()
-window.onbeforeunload=e=>{if((!ui.app.hidden&&dirty())||running){e.preventDefault();e.returnValue=true}}
+window.onbeforeunload=e=>{if((!ui.app.hidden&&(dirty()||protectionDirty))||running){e.preventDefault();e.returnValue=true}}
 </script>
 </html>

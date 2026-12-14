@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/net/http/httpguts"
 	"net"
 	"net/http"
 	"os"
@@ -23,13 +25,14 @@ var editorHTML []byte
 var editorPage = bytes.Replace(editorHTML, []byte("<!-- logo -->"), logo, 1)
 
 type editor struct {
-	server   http.Server
-	mu       sync.RWMutex
-	writer   sync.Mutex
-	closed   bool
-	source   string
-	revision string
-	key      [32]byte
+	server           http.Server
+	mu               sync.RWMutex
+	writer           sync.Mutex
+	closed           bool
+	source           string
+	revision         string
+	settingsRevision string
+	key              [32]byte
 }
 
 func revision(source string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(source))) }
@@ -39,7 +42,7 @@ func (w *WAF) startEditor(secret, source string) error {
 	if err != nil {
 		return err
 	}
-	e := &editor{source: source, revision: revision(source), key: sha256.Sum256([]byte(secret))}
+	e := &editor{settingsRevision: rand.Text(), source: source, revision: revision(source), key: sha256.Sum256([]byte(secret))}
 	w.editor = e
 	e.server = http.Server{Handler: http.HandlerFunc(w.edit), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
@@ -51,17 +54,19 @@ func (w *WAF) startEditor(secret, source string) error {
 }
 
 type draft struct {
-	Revision string
-	Source   string
-	Base     string
-	Method   string
-	URL      string
-	IP       string
-	Headers  string
+	Revision         string
+	Source           string
+	Base             string
+	Method           string
+	URL              string
+	IP               string
+	Headers          string
+	Settings         *protectionSettings
+	Repeat, Interval int
 }
 
 // Construct a synthetic request only. Never contact the supplied URL.
-func (d draft) simulate(policy *WAF) (int, error) {
+func (d draft) simulate(policy *WAF) (any, error) {
 	r, err := http.NewRequest(d.Method, d.URL, nil)
 	if err != nil || r.Host == "" || r.URL.User != nil || r.URL.Fragment != "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") {
 		return 0, fmt.Errorf("enter an HTTP or HTTPS URL with a host")
@@ -79,10 +84,28 @@ func (d draft) simulate(policy *WAF) (int, error) {
 			continue
 		}
 		name, value, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(name) == "" {
+		if !ok || !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) || !httpguts.ValidHeaderFieldValue(value) {
 			return 0, fmt.Errorf("use Name: value for each header")
 		}
 		r.Header.Add(strings.TrimSpace(name), strings.TrimSpace(value))
+	}
+	if d.Settings != nil {
+		if d.Repeat < 1 || d.Repeat > 100 || d.Interval < 0 || d.Interval > 3600 {
+			return nil, fmt.Errorf("Use 1–100 requests and 0–3600 seconds between requests")
+		}
+		var preview WAF
+		defer preview.Cleanup()
+		if err := preview.configureSettings(*d.Settings, false); err != nil {
+			return nil, err
+		}
+		results := make([]map[string]any, 0, d.Repeat)
+		now := time.Now()
+		for i := 0; i < d.Repeat; i++ {
+			decision := policy.decide(r, preview.guard, now)
+			results = append(results, map[string]any{"status": decision.status, "reason": decision.reason, "retry": decision.retry, "rule": decision.rule})
+			now = now.Add(time.Duration(d.Interval) * time.Second)
+		}
+		return results, nil
 	}
 	n := policy.match(r)
 	if n < 0 {
@@ -107,6 +130,10 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	}
 	out.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(out)
+	if strings.HasPrefix(r.URL.Path, "/protection") {
+		w.editProtection(out, r)
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/rules" {
 		e.mu.RLock()
 		out.Header().Set("X-Policy-Revision", e.revision)
@@ -146,7 +173,7 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer candidate.Cleanup()
-	match := 0
+	var match any = 0
 	switch r.URL.Path {
 	case "/test":
 		n, err := d.simulate(&candidate)
@@ -178,27 +205,17 @@ func (w *WAF) save(d draft, candidate *WAF) error {
 	if d.Base != e.source || string(current) != e.source {
 		return fmt.Errorf("Rules changed. Reload the editor for other saves or restart the container for external file edits.")
 	}
-	f, err := os.CreateTemp(filepath.Dir(w.File), ".rules-*")
+	tmp, err := stageFile(w.File, d.Source)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	if _, err = f.WriteString(d.Source); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
+	defer os.Remove(tmp)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return fmt.Errorf("Editor is stopping")
 	}
-	if err = os.Rename(f.Name(), w.File); err != nil {
+	if err = os.Rename(tmp, w.File); err != nil {
 		return err
 	}
 	w.handle, candidate.handle = candidate.handle, w.handle
@@ -206,4 +223,24 @@ func (w *WAF) save(d draft, candidate *WAF) error {
 	e.source = d.Source
 	e.revision = d.Revision
 	return nil
+}
+
+func stageFile(path, data string) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".rules-*")
+	if err != nil {
+		return "", err
+	}
+
+	if _, err = f.WriteString(data); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }

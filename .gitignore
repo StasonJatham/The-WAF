@@ -7,3 +7,6 @@
 /coverage.out
 
 /compose.override.yaml
+
+/config/protection.json
+/config/.rules-*

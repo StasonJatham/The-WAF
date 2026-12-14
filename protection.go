@@ -13,14 +13,16 @@ import (
 )
 
 type protection struct {
-	mode                 string
-	trusted              []netip.Prefix
-	limit, gray, black   int
-	scope, standardScope *WAF
-	mu                   sync.Mutex
-	clients              map[string]*list.Element
-	recent               list.List
-	logs                 *events
+	mode                               string
+	disabled                           map[string]bool
+	trusted                            []netip.Prefix
+	limit, gray, black                 int
+	graySeconds, grayCap, blackSeconds int
+	scope, standardScope               *WAF
+	mu                                 sync.Mutex
+	clients                            map[string]*list.Element
+	recent                             list.List
+	logs                               *events
 }
 
 type client struct {
@@ -34,32 +36,74 @@ type decision struct {
 	reason              string
 }
 
-func (w *WAF) configure() error {
-	p := &protection{mode: setting("WAF_STANDARD", "monitor")}
+func (w *WAF) configureSettings(cfg protectionSettings, live bool) error {
+	p := &protection{mode: cfg.Mode, disabled: map[string]bool{}}
 	w.guard = p
+	for _, name := range cfg.Disabled {
+		switch name {
+		case "traversal", "script_markup", "sql_union", "sensitive_file", "null_byte":
+			if p.disabled[name] {
+				return fmt.Errorf("Duplicate standard check")
+			}
+			p.disabled[name] = true
+		default:
+			return fmt.Errorf("Unknown standard check")
+		}
+	}
+	if len(p.disabled) == 5 && p.mode != "off" {
+		return fmt.Errorf("Select at least one standard check or turn checks off")
+	}
 	if p.mode != "off" && p.mode != "monitor" && p.mode != "block" {
 		return fmt.Errorf("WAF_STANDARD must be off, monitor or block")
 	}
-	for key, dst := range map[string]*int{"WAF_RATE_PER_MINUTE": &p.limit, "WAF_GRAY_AFTER": &p.gray, "WAF_BLACK_AFTER": &p.black} {
-		n, err := strconv.Atoi(setting(key, "0"))
+	for _, item := range []struct {
+		key, value string
+		dst        *int
+	}{
+		{"Requests per minute", cfg.Limit, &p.limit}, {"Graylist threshold", cfg.Gray, &p.gray}, {"Blacklist threshold", cfg.Black, &p.black},
+	} {
+		key, dst := item.key, item.dst
+		n, err := strconv.Atoi(item.value)
 		if err != nil || n < 0 || n > 10000000 {
 			return fmt.Errorf("%s must be an integer from 0 to 10000000", key)
 		}
 		*dst = n
 	}
+	for _, item := range []struct {
+		key, value string
+		dst        *int
+	}{
+		{"Initial graylist duration", cfg.GraySeconds, &p.graySeconds},
+		{"Graylist maximum", cfg.GrayCap, &p.grayCap},
+		{"Blacklist duration", cfg.BlackSeconds, &p.blackSeconds},
+	} {
+		seconds, err := strconv.Atoi(item.value)
+		if err != nil || seconds < 1 || seconds > 3600 {
+			return fmt.Errorf("%s must be between 1 and 3600 seconds", item.key)
+		}
+		*item.dst = seconds
+	}
+	if p.graySeconds > p.grayCap {
+		return fmt.Errorf("Graylist maximum must be at least the initial duration")
+	}
 	if p.black > 0 && p.gray >= p.black {
-		return fmt.Errorf("WAF_BLACK_AFTER must exceed WAF_GRAY_AFTER")
+		return fmt.Errorf("Blacklist threshold must exceed the graylist threshold")
 	}
 	if p.gray+p.black+p.limit > 0 {
 		p.clients = make(map[string]*list.Element)
 	}
-	for key, target := range map[string]**WAF{"WAF_RATE_RULE": &p.scope, "WAF_STANDARD_RULE": &p.standardScope} {
-		rule := setting(key, "")
+	for _, item := range []struct {
+		key, rule string
+		target    **WAF
+	}{
+		{"Rate limit", cfg.RateRule, &p.scope}, {"Standard checks", cfg.StandardRule, &p.standardScope},
+	} {
+		key, rule, target := item.key, strings.TrimSpace(item.rule), item.target
 		if rule == "" {
 			continue
 		}
-		if key == "WAF_RATE_RULE" && p.limit == 0 {
-			return fmt.Errorf("WAF_RATE_RULE requires a positive WAF_RATE_PER_MINUTE")
+		if target == &p.scope && p.limit == 0 {
+			return fmt.Errorf("Set requests per minute above zero or clear the rate condition")
 		}
 		if strings.ContainsAny(rule, "\r\n") {
 			return fmt.Errorf("%s requires one expression", key)
@@ -70,18 +114,21 @@ func (w *WAF) configure() error {
 		}
 		*target = policy
 	}
-	for s := range strings.SplitSeq(setting("WAF_TRUSTED_PROXIES", ""), ",") {
-		if s == "" {
+	for s := range strings.SplitSeq(cfg.Trusted, ",") {
+		if cfg.Trusted == "" {
 			continue
 		}
 		prefix, err := netip.ParsePrefix(strings.TrimSpace(s))
-		if err != nil || prefix.Bits() == 0 {
-			return fmt.Errorf("WAF_TRUSTED_PROXIES requires explicit proxy CIDRs")
+		if err != nil || prefix.Bits() == 0 || prefix != prefix.Masked() {
+			return fmt.Errorf("Enter trusted proxy CIDRs separated by commas")
 		}
 		p.trusted = append(p.trusted, prefix)
 	}
 	var err error
-	p.logs, err = newEvents()
+	if err := cfg.validateCollector(); err != nil {
+		return err
+	}
+	p.logs, err = newEvents(cfg.Endpoint, cfg.token(), live)
 	return err
 }
 
@@ -136,13 +183,28 @@ func matchesScope(scope *WAF, r *http.Request, ip string) int {
 	return scope.matchIP(r, ip)
 }
 
-func (p *protection) evaluate(r *http.Request, ip string, d decision) decision {
+func (w *WAF) decide(r *http.Request, p *protection, now time.Time) decision {
+	ip := ""
+	if p != nil && (p.clients != nil || len(p.trusted) > 0) {
+		ip = p.identity(r)
+	}
+	result := w.matchIP(r, ip)
+	d := decision{}
+	if result > 0 {
+		d = decision{status: 403, reason: "rule", rule: result}
+	}
+	if result < 0 {
+		d = decision{status: 400, reason: "evaluation_error"}
+	}
+	if p == nil {
+		return d
+	}
 	if d.status == 0 && p.mode != "off" {
 		switch hit := matchesScope(p.standardScope, r, ip); {
 		case hit < 0:
 			d = decision{status: 400, reason: "evaluation_error"}
 		case hit > 0:
-			d.reason = standard(r)
+			d.reason = p.standard(r)
 			if p.mode == "block" && d.reason != "" && d.reason != "inspection_limit" {
 				d.status = 403
 			}
@@ -156,7 +218,7 @@ func (p *protection) evaluate(r *http.Request, ip string, d decision) decision {
 		if hit < 0 {
 			d = decision{status: 400, reason: "evaluation_error"}
 		}
-		d = p.apply(ip, time.Now(), hit > 0, d)
+		d = p.apply(ip, now, hit > 0, d)
 	}
 	if d.reason != "" {
 		if ip == "" {
@@ -212,9 +274,10 @@ func (p *protection) apply(ip string, now time.Time, count bool, d decision) dec
 		c.lastStrike = now
 		c.strikes++
 		if p.black > 0 && c.strikes >= p.black {
-			c.until = now.Add(time.Hour)
+			c.until = now.Add(time.Duration(p.blackSeconds) * time.Second)
 		} else if p.gray > 0 && c.strikes >= p.gray {
-			c.until = now.Add(min(time.Hour, 30*time.Second<<min(7, c.strikes-p.gray)))
+			seconds := min(p.grayCap, p.graySeconds<<min(12, c.strikes-p.gray))
+			c.until = now.Add(time.Duration(seconds) * time.Second)
 		}
 		if c.until.After(now) {
 			d.retry = max(d.retry, int(c.until.Sub(now)/time.Second))

@@ -62,11 +62,11 @@ openssl rand -hex 24
 Paste the generated key into `WAF_UI_SECRET` in `.env`. On Linux set `WAF_UID` to the numeric owner of the `config` directory, usually the output of `id -u`. Run `docker compose up -d`, open [the editor](http://localhost:9090/) and enter the key.
 
 1. Select **Rule 2**. The builder combines **Method equals POST** and **URI path equals /demo/private**.
-2. Enter `https://example.com/demo/private` in the debugger. Select **POST** and **Test request**. You should see **Blocked · Rule 2 matched**. Switch to **GET** and test again to see **Allowed**.
+2. Enter `https://example.com/demo/private` in the debugger. Select **POST** and **Test request**. You should see **Blocked 403 · Rule 2 matched**. Switch to **GET** and test again to see **Allowed**.
 3. Choose **Expression** to edit the rule directly. The compiler checks changes after a 140 ms typing pause. Errors disable testing and saving.
-4. Choose **Save changes** to apply the entire policy. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
+4. Choose **Save changes** to apply the custom rules. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
 
-The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the active compiled policy. If another rule matches, **View rule** opens it directly. It never contacts the supplied URL. Use **Client IP and headers** to simulate additional request fields.
+The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the active compiled policy. If another rule matches, **View rule** opens it directly. It never contacts the supplied URL. Use **Client IP, cookies and headers** to simulate additional request fields.
 
 <details>
 <summary>See mobile editing and a live regex error</summary>
@@ -184,7 +184,22 @@ For a read-only policy add `-v "$PWD/config:/etc/caddy/policy:ro"` before the im
 
 ## Traffic protection
 
-Start with the defaults in [.env.example](.env.example). Apply changes with `docker compose up -d --build` and review `docker compose logs -f waf`. The editor and debugger manage custom block rules only. The settings below apply to live traffic and require container recreation.
+Open [the editor](http://localhost:9090/) and select **Protection**. The tab controls standard checks, rate limits, repeat penalties, trusted proxies and the JSON collector. **Firewall rules** and **Protection** save independently. The debugger tests both drafts together.
+
+![Protection settings with a scoped rate limit and request debugger](docs/screenshots/protection.png)
+
+### Try a limit without affecting visitors
+
+1. Set **Requests per minute** to `2`. Under **Rate limit**, add a condition for **URI path equals /login**. Add **AND Method equals POST**. You can also use named cookies, custom headers, OR and NOT, or switch to **Expression** for grouped conditions.
+2. Enter `https://example.com/login` in **Request debugger**, select **POST** and open **Repeat requests**. Set **Requests** to `3` and **Seconds apart** to `0`. With the demo rules, the third request gets a simulated 429. Try GET to verify it stays outside the limit.
+3. Each test starts with fresh counters. It sends nothing upstream or to the log collector. To preview exponential penalties, set graylisting to 2 strikes and blacklisting to 4, then repeat requests to the demo blocked path `/fobidden` at 30-second intervals.
+4. Choose **Discard** to leave live traffic unchanged. **Save protection** validates again, applies immediately and resets live counters. A stale tab cannot overwrite another save. After an external file change, restart the container and reload the editor.
+
+### Storage and precedence
+
+Start with [.env.example](.env.example). Until the first protection save, the container reads the protection variables at startup. Saving creates `config/protection.json`, a complete snapshot that takes precedence over those variables on restart. The UI key, upstream and block page still come from the environment. To return to environment settings, move the snapshot to a private backup outside the repository and recreate the container. Mount the policy directory read-write for durable changes.
+
+Keep the snapshot private. A token entered in the UI is stored there in plaintext with file mode `0600` and is never returned by the editor API. An existing environment token stays in the environment and is only reused for its original collector URL. Changing the endpoint clears the old token unless you enter a replacement. The snapshot is excluded from Git and Docker builds.
 
 **Check client identity first.** By default `ip.src`, rate limits, repeat-offender counters and logs use the direct peer. Behind a proxy or Docker NAT, multiple visitors may share that address. Confirm the logged IP with a sample blocked request before enabling limits. When a trusted proxy appends or replaces `X-Forwarded-For`, set `WAF_TRUSTED_PROXIES` to its exact comma-separated CIDRs (for example `192.0.2.10/32`). Keep the listener private. The WAF reads the chain from the right and stops at the first untrusted IP. Never trust a shared network containing untrusted clients. This setting does not change TLS detection or upstream forwarding.
 
@@ -214,8 +229,8 @@ WAF_BLACK_AFTER=10
 
 - Each client has a fixed 60-second window starting on its first counted request. Extra requests return **429** with `Retry-After`.
 - Custom and standard blocks and rate denials each count as one strike. Monitor events and upstream responses add none. The rate scope only controls counting toward the minute limit.
-- At the gray threshold, subsequent requests across **all routes** receive **429** for 30 seconds. Each new strike after expiry doubles the duration up to one hour. Requests during a penalty never extend it.
-- At the black threshold, subsequent requests receive **403** for one hour. When enabled, this threshold must exceed the gray threshold. Strikes reset after an hour without a new strike.
+- With the default durations, once the gray threshold is reached, subsequent requests across **all routes** receive **429** for 30 seconds. Each new strike after expiry doubles the duration up to one hour. Requests during a penalty never extend it.
+- At the black threshold, subsequent requests receive **403** for one hour. When enabled, this threshold must exceed the gray threshold. Strikes reset after an hour without a new strike. In **Protection**, adjust the first graylist penalty, graylist maximum and blacklist duration from 1 to 3,600 seconds. Set both graylist durations equal for a fixed delay.
 - Each process keeps up to 65,536 client entries in memory, evicting the least recently used first. Restarting clears state. Replicas have independent counters.
 
 ### JSON security events
@@ -347,7 +362,7 @@ This implements a subset of the [Rules language](https://developers.cloudflare.c
 
 ## Browser checks
 
-After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and its Chromium headless shell installed. The suite creates a disposable container on random loopback ports. It checks live edits, restart persistence, invalid input, draft simulation, phone and tablet editing, and select label fit at 17 viewport widths with 10,003 rules. It uses the bundled sample rules as its starting policy.
+After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and its Chromium headless shell installed. The suite creates a disposable container on random loopback ports. It checks live edits, restart persistence, invalid input, draft simulation, phone and tablet editing, and select label fit at 17 viewport widths with 10,003 rules. It also tests protection validation, simulated penalties, live scoped limits, saved settings after restart and responsive protection layouts. It uses the bundled sample rules as its starting policy.
 
 ## Measurement
 

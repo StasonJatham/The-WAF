@@ -15,29 +15,29 @@ var (
 	sensitiveFile = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.git[/\\](?:config|HEAD)|\.env(?:\.(?:local|production))?|etc[/\\](?:passwd|shadow))(?:$|[?&#/\\])`)
 )
 
-func standard(r *http.Request) string {
+func (p *protection) standard(r *http.Request) string {
 	path, _, _ := strings.Cut(r.RequestURI, "?")
-	if reason := inspect(path); reason != "" {
+	if reason := p.inspect(path); reason != "" {
 		return reason
 	}
-	return inspect(strings.ReplaceAll(r.URL.RawQuery, "+", " "))
+	return p.inspect(strings.ReplaceAll(r.URL.RawQuery, "+", " "))
 }
 
-func inspect(s string) string {
+func (p *protection) inspect(s string) string {
 	if len(s) > 32768 {
 		return "inspection_limit"
 	}
 	for pass := 0; pass <= 3; pass++ {
 		switch {
-		case strings.Contains(s, "..") && traversal.MatchString(s):
+		case !p.disabled["traversal"] && strings.Contains(s, "..") && traversal.MatchString(s):
 			return "traversal"
-		case strings.Contains(s, "<") && scriptMarkup.MatchString(s):
+		case !p.disabled["script_markup"] && strings.Contains(s, "<") && scriptMarkup.MatchString(s):
 			return "script_markup"
-		case strings.ContainsAny(s, " \t\n\r\f") && sqlUnion.MatchString(s):
+		case !p.disabled["sql_union"] && strings.ContainsAny(s, " \t\n\r\f") && sqlUnion.MatchString(s):
 			return "sql_union"
-		case sensitiveFile.MatchString(s):
+		case !p.disabled["sensitive_file"] && sensitiveFile.MatchString(s):
 			return "sensitive_file"
-		case strings.IndexByte(s, 0) >= 0:
+		case !p.disabled["null_byte"] && strings.IndexByte(s, 0) >= 0:
 			return "null_byte"
 		}
 		if pass == 3 || !strings.Contains(s, "%") {
