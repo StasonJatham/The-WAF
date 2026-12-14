@@ -207,7 +207,7 @@ details label{margin-top:10px}
 #groupButtons{display:flex;flex-wrap:wrap}
 @media(max-width:740px){.eventRow{grid-template-columns:1fr 1fr;padding:12px}.group{padding:6px}#workspace button{font-size:13px;padding:6px}#filterRow{padding:0 12px 12px}}
 </style>
-<nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><button hidden id="logout" class="link">Sign out</button></div></nav>
+<nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><a href="/docs" target="_blank" rel="noopener" style="color:var(--green);font-size:14px">API</a><button hidden id="logout" class="link">Sign out</button></div></nav>
 <main class="wrap">
 <form id="login">
 <h1>Firewall rules</h1>
@@ -417,6 +417,8 @@ function unpack(line){
 }
 function readAction(){
  const a={Expr:ui.expr.value,Action:ui.action.value}
+ const id=unpack(lines[indices[current]]).ID
+ if(id)a.ID=id
  if(ui.ruleName.value.trim())a.Name=ui.ruleName.value.trim()
  if(!ui.enabled.checked)a.Disabled=true
  if(!ui.record.checked)a.Quiet=true
@@ -460,6 +462,7 @@ ui.actionFields.oninput=()=>{actionFields();changed()}
 ui.duplicate.onclick=()=>{
  const pos=indices[current]+1
  const a=unpack(lines[pos-1])
+ delete a.ID
  a.Name=((a.Name||'Rule '+(current+1))+' copy').slice(0,120)
  a.Disabled=true
  lines.splice(pos,0,JSON.stringify(a))

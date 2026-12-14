@@ -33,14 +33,17 @@ func (cfg protectionSettings) token() string {
 
 func (w *WAF) protectionPath() string { return filepath.Join(filepath.Dir(w.File), "protection.json") }
 
-func (w *WAF) configure() error {
-	cfg := protectionSettings{
+func environmentSettings() protectionSettings {
+	return protectionSettings{
 		GraySeconds: "30", GrayCap: "3600", BlackSeconds: "3600",
 		Mode: setting("WAF_STANDARD", "monitor"), StandardRule: setting("WAF_STANDARD_RULE", ""),
 		RateRule: setting("WAF_RATE_RULE", ""), Limit: setting("WAF_RATE_PER_MINUTE", "0"),
 		Gray: setting("WAF_GRAY_AFTER", "0"), Black: setting("WAF_BLACK_AFTER", "0"),
 		Trusted: setting("WAF_TRUSTED_PROXIES", ""), Endpoint: setting("WAF_LOG_ENDPOINT", ""), EnvironmentToken: true,
 	}
+}
+func (w *WAF) configure() error {
+	cfg := environmentSettings()
 	if w.File != "" {
 		data, err := os.ReadFile(w.protectionPath())
 		if err == nil {
@@ -110,62 +113,87 @@ func (w *WAF) editProtection(out http.ResponseWriter, r *http.Request) {
 		http.Error(out, err.Error(), 400)
 		return
 	}
-	e.writer.Lock()
-	defer e.writer.Unlock()
-	if input.Base != e.settingsRevision {
-		http.Error(out, "Protection changed. Reload before editing.", 409)
-		return
-	}
-	cfg := input.Settings
-	cfg.EnvironmentToken = false
-	if input.ClearToken && cfg.Token != "" {
-		http.Error(out, "Choose either replace or remove token", 422)
-		return
-	}
-	if !input.ClearToken && cfg.Token == "" && cfg.Endpoint == w.settings.Endpoint {
-		cfg.Token = w.settings.Token
-		cfg.EnvironmentToken = w.settings.EnvironmentToken
-	}
-	var candidate WAF
-	defer candidate.Cleanup()
-	if err := candidate.configureSettings(cfg, save); err != nil {
-		http.Error(out, err.Error(), 422)
+	cfg, base, status, err := w.applySettings(input, save, false)
+	if err != nil {
+		http.Error(out, err.Error(), status)
 		return
 	}
 	if !save {
 		json.NewEncoder(out).Encode(true)
 		return
 	}
+	sendSettings(out, cfg, base)
+}
+
+// Both editors validate against the same candidate and commit under the same lock.
+func (w *WAF) applySettings(input settingsRequest, save, reset bool) (protectionSettings, string, int, error) {
+	e := w.editor
+	e.writer.Lock()
+	defer e.writer.Unlock()
+	fail := func(code int, msg string) (protectionSettings, string, int, error) {
+		return protectionSettings{}, "", code, errors.New(msg)
+	}
+	if input.Base != e.settingsRevision {
+		return fail(409, "Protection changed. Reload before editing.")
+	}
+	cfg := input.Settings
+	cfg.EnvironmentToken = false
+	if reset {
+		cfg = environmentSettings()
+	} else if input.ClearToken && cfg.Token != "" {
+		return fail(422, "Choose either replace or remove token")
+	} else if !input.ClearToken && cfg.Token == "" && cfg.Endpoint == w.settings.Endpoint {
+		cfg.Token = w.settings.Token
+		cfg.EnvironmentToken = w.settings.EnvironmentToken
+	}
+	var candidate WAF
+	defer candidate.Cleanup()
+	if err := candidate.configureSettings(cfg, save); err != nil {
+		return fail(422, err.Error())
+	}
+	if !save {
+		return cfg, e.settingsRevision, 200, nil
+	}
 	path := w.protectionPath()
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) || string(old) != w.settingsFile {
-		http.Error(out, "Protection file changed. Restart before editing.", 409)
-		return
+		return fail(409, "Protection file changed. Restart before editing.")
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		http.Error(out, "Cannot encode settings", 500)
-		return
+	var data []byte
+	var tmp string
+	if !reset {
+		data, err = json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return fail(500, "Cannot encode settings")
+		}
+		tmp, err = stageFile(path, string(data))
+		if err != nil {
+			return fail(500, "Cannot write settings. Check the policy directory permissions.")
+		}
+		defer os.Remove(tmp)
 	}
-	tmp, err := stageFile(path, string(data))
-	if err != nil {
-		http.Error(out, "Cannot write settings. Check the policy directory permissions.", 500)
-		return
-	}
-	defer os.Remove(tmp)
 	e.mu.Lock()
-	if e.closed || os.Rename(tmp, path) != nil {
-		e.mu.Unlock()
-		http.Error(out, "Cannot replace protection settings", 500)
-		return
+	defer e.mu.Unlock()
+	if e.closed {
+		return fail(409, "Editor is stopping")
+	}
+	if reset {
+		err = os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		return fail(500, "Cannot replace protection settings")
 	}
 	candidate.guard.logs.history = w.guard.logs.history
 	w.page = candidate.page
 	w.guard, candidate.guard = candidate.guard, w.guard
 	w.settings, w.settingsFile = cfg, string(data)
 	e.settingsRevision = rand.Text()
-	e.mu.Unlock()
-	sendSettings(out, cfg, e.settingsRevision)
+	return cfg, e.settingsRevision, 200, nil
 }
 
 func sendSettings(out http.ResponseWriter, cfg protectionSettings, base string) {

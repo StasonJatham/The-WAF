@@ -6,6 +6,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href=".env.example">Example .env</a> ·
   <a href="#rule-editor-and-request-debugger">Editor</a> ·
+  <a href="#rest-api">REST API</a> ·
   <a href="#proxy-your-application">Proxy setup</a> ·
   <a href="#traffic-protection">Protection</a> ·
   <a href="#rule-examples">Examples</a> ·
@@ -103,6 +104,49 @@ Each rate rule has a separate fixed window. The client key can include the host 
 </details>
 
 Keep the editor on a private network. The browser holds the key in memory until sign-out or refresh. The editor uses plain HTTP and container-network peers can reach it. Use an SSH tunnel for remote access. The editor accepts policies up to 4 MiB.
+
+## REST API
+
+The [local API reference](http://localhost:9090/docs) and REST API share the editor listener. Set `WAF_UI_SECRET` as described in the [editor setup](#rule-editor-and-request-debugger), then run `docker compose up -d --build`. No additional port or secret is needed. Leave the key unset to disable the editor and API together. Keep the listener private.
+
+Use `X-WAF-Key` for every operation, including the [OpenAPI 3.1 document](assets/openapi.json). The local reference renders entirely in the browser, includes curl examples and offers a JSON download. To download the running version, set `WAF_UI_SECRET` in your shell to the editor key and run the following.
+
+```sh
+api=http://localhost:9090/api/v1
+curl -fsS -H "X-WAF-Key: $WAF_UI_SECRET" "$api/openapi.json" -o openapi.json
+```
+
+### Create, read, update and delete
+
+Use a test instance for this example. The commands require curl and jq. Writes immediately replace the live policy and clear per-rule counters. Start with a Log rule that continues to later rules.
+
+```sh
+waf_request() {
+  curl -fsS -H "X-WAF-Key: $WAF_UI_SECRET" -H 'Content-Type: application/json' "$@"
+}
+id=$(waf_request -X POST "$api/rules" -d '{"Name":"API example","Action":"log","Expr":"http.request.uri.path eq \"/api-example\""}' | jq -er .ID)
+waf_request "$api/rules/$id"
+waf_request -X PATCH "$api/rules/$id" -d '{"Disabled":true}'
+waf_request -X PUT "$api/rules/$id" -d '{"Name":"Replaced example","Action":"log","Expr":"http.request.method eq \"OPTIONS\""}'
+waf_request -X DELETE "$api/rules/$id"
+```
+
+| Resource under `/api/v1` | Operations |
+| --- | --- |
+| `/rules` | GET in evaluation order, POST to create |
+| `/rules/{id}` | GET, PUT to replace, PATCH to edit or reorder, DELETE |
+| `/policy`, `/policy/validate` | GET or PUT the full `Source` text, POST to validate a draft |
+| `/simulate` | POST a request with optional draft policy, settings and repeat count |
+| `/settings`, `/settings/validate` | GET, PUT, PATCH or DELETE to restore environment defaults, POST to validate a patch |
+| `/events`, `/clients` | GET recent events or active penalties |
+| `/clients/{ip}` | DELETE to release a client and clear its counters |
+| `/openapi.json` | GET the API contract |
+
+- Use the returned `ID` or `Location` for individual rules. POST appends by default. Supply `?position=1` on POST, PUT or PATCH to place a rule first. PATCH with `{}` to move without changing its fields. At least one rule must remain. Disable the last rule to suspend it.
+- API-created IDs survive edits, reordering and restarts. Rules without an explicit ID get one derived from their source and occurrence. Editing legacy text directly can change that ID. A REST edit persists it. Preserve `ID` fields when replacing the whole policy.
+- GET returns a quoted `ETag`. Pass it unchanged as `If-Match` on writes to reject stale revisions with 412. Rules and policy share a revision. Settings have their own. Reload after 409 conflicts.
+- PATCH preserves omitted fields. Use PUT when switching between actions with different options. Settings use **strings** for numeric thresholds, while individual rule counts and durations are **numbers**. Log tokens are write-only. `X-Has-Log-Token` reports whether one is set. Use `PATCH /settings?clearToken=true` with `{}` to remove it.
+- Send JSON with `Content-Type: application/json`. Invalid drafts return 422 and leave the live configuration unchanged. Request errors include an `error` string. Validation and simulation neither deliver logs nor update counters.
 
 ## Proxy your application
 
@@ -278,7 +322,7 @@ Events include the client IP and omit raw URLs, headers, cookies and bodies. Cus
 | `BLOCK_TARGETS` | Empty | Comma-separated HTTPS iframe URLs for the test page |
 | `BIND_ADDRESS` | `127.0.0.1` | Compose host interface |
 | `PORT` | `8080` | Compose host port |
-| `WAF_UI_SECRET` | Empty | Key required for the editor API |
+| `WAF_UI_SECRET` | Empty | Shared editor and REST API key |
 | `UI_BIND_ADDRESS` | `127.0.0.1` | Compose editor interface |
 | `UI_PORT` | `9090` | Compose editor port |
 | `WAF_UID` | `1000` | Compose runtime user |
@@ -394,6 +438,10 @@ This implements a subset of the [Rules language](https://developers.cloudflare.c
 ## Browser checks
 
 After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and its Chromium headless shell installed. The suite creates a disposable container on random loopback ports. It checks live edits, restart persistence, invalid input, draft simulation, phone and tablet editing, and select label fit at 17 viewport widths with 10,003 rules. It also tests protection validation, simulated penalties, live scoped limits, saved settings after restart and responsive protection layouts. It uses the bundled sample rules as its starting policy.
+
+### REST contract checks
+
+With the same image and browser dependencies, install `openapi-spec-validator==0.9.0` into a Python virtual environment and run `WAF_PYTHON=/path/to/venv/bin/python node tests/api.cjs`. This starts its own disposable container, exercises every operation, checks real upstream decisions and verifies response schemas against the embedded document. CI runs both suites.
 
 ## Measurement
 

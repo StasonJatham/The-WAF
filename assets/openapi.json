@@ -1,0 +1,2254 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "The WAF administration API",
+    "version": "1.0.0",
+    "description": "Administrative operations on the editor listener. Send WAF_UI_SECRET in X-WAF-Key. Keep this listener private. Names and JSON examples mirror the visual editor. Rule writes reset custom counters. Settings writes reset all counters."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "EditorKey": []
+    }
+  ],
+  "paths": {
+    "/rules": {
+      "get": {
+        "operationId": "listRules",
+        "tags": [
+          "rules"
+        ],
+        "summary": "List rules in evaluation order",
+        "description": "Includes disabled rules and IDs for legacy expressions.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Rule"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRule",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Create a rule",
+        "description": "Omit ID. The validated rule becomes live immediately.",
+        "parameters": [
+          {
+            "name": "position",
+            "in": "query",
+            "required": false,
+            "description": "One-based final position. Default is append for create, unchanged for update.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4194304
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleInput"
+              },
+              "example": {
+                "Name": "Private reports",
+                "Expr": "http.request.uri.path eq \"/private-reports\"",
+                "Action": "block"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "Created rule path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/rules/{id}": {
+      "get": {
+        "operationId": "getRule",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Read one rule",
+        "description": "Use the ID rather than the current position.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule ID from the rules collection.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceRule",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Replace one rule",
+        "description": "Supply the complete rule. Use this to change action types.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule ID from the rules collection.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          },
+          {
+            "name": "position",
+            "in": "query",
+            "required": false,
+            "description": "One-based final position. Default is append for create, unchanged for update.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4194304
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleInput"
+              },
+              "example": {
+                "Name": "Private reports",
+                "Expr": "http.request.uri.path eq \"/private-reports\"",
+                "Action": "rate",
+                "Limit": 5,
+                "Period": 60,
+                "By": "ip",
+                "Exceed": "429",
+                "Duration": 300,
+                "Max": 3600
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateRule",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Edit or move a rule",
+        "description": "Omitted fields are preserved. Send {} with position to reorder.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule ID from the rules collection.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          },
+          {
+            "name": "position",
+            "in": "query",
+            "required": false,
+            "description": "One-based final position. Default is append for create, unchanged for update.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4194304
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulePatch"
+              },
+              "example": {
+                "Disabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRule",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Delete a rule",
+        "description": "The last rule cannot be removed. Disable it if needed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule ID from the rules collection.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          }
+        }
+      }
+    },
+    "/policy": {
+      "get": {
+        "operationId": "getPolicy",
+        "tags": [
+          "policy"
+        ],
+        "summary": "Export the policy",
+        "description": "Read the original policy text and revision.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putPolicy",
+        "tags": [
+          "policy"
+        ],
+        "summary": "Replace the policy atomically",
+        "description": "Replaces all custom rules and comments after successful compilation.",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Policy"
+              },
+              "example": {
+                "Source": "{\"Name\":\"Private reports\",\"Expr\":\"http.request.uri.path eq \\\"/private-reports\\\"\",\"Action\":\"block\"}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/policy/validate": {
+      "post": {
+        "operationId": "validatePolicy",
+        "tags": [
+          "policy"
+        ],
+        "summary": "Validate a draft policy",
+        "description": "Compiles rules without saving or changing live counters.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Policy"
+              },
+              "example": {
+                "Source": "{\"Name\":\"Private reports\",\"Expr\":\"http.request.uri.path eq \\\"/private-reports\\\"\",\"Action\":\"block\"}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read active settings",
+        "description": "Secrets are omitted. Thresholds and durations use decimal strings.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Has-Log-Token": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "Whether a bearer token is configured."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "Replace settings",
+        "description": "Validates and persists the complete settings snapshot. Resets counters.",
+        "parameters": [
+          {
+            "name": "clearToken",
+            "in": "query",
+            "required": false,
+            "description": "Remove the stored log token.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              },
+              "example": {
+                "Mode": "monitor",
+                "StandardRule": "",
+                "RateRule": "",
+                "Limit": "0",
+                "Gray": "0",
+                "Black": "0",
+                "GraySeconds": "30",
+                "GrayCap": "3600",
+                "BlackSeconds": "3600",
+                "Trusted": "",
+                "Endpoint": ""
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Has-Log-Token": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "Whether a bearer token is configured."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update selected settings",
+        "description": "Modes and BlockPage keys merge. Use null to clear a map. Resets live counters.",
+        "parameters": [
+          {
+            "name": "clearToken",
+            "in": "query",
+            "required": false,
+            "description": "Remove the stored log token.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              },
+              "example": {
+                "Modes": {
+                  "traversal": "monitor"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Has-Log-Token": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "Whether a bearer token is configured."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "resetSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "Restore environment defaults",
+        "description": "Removes the saved override and resets counters.",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Has-Log-Token": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "Whether a bearer token is configured."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/settings/validate": {
+      "post": {
+        "operationId": "validateSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "Check a settings patch",
+        "description": "Validates against current settings without saving or delivering logs.",
+        "parameters": [
+          {
+            "name": "clearToken",
+            "in": "query",
+            "required": false,
+            "description": "Remove the stored log token.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              },
+              "example": {
+                "Limit": "30",
+                "RateRule": "http.request.method eq \"POST\""
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/simulate": {
+      "post": {
+        "operationId": "simulate",
+        "tags": [
+          "simulate"
+        ],
+        "summary": "Simulate one or more requests",
+        "description": "Uses isolated counters. Does not contact the URL or send logs. Omit Source and Settings to test the active policy.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Simulation"
+              },
+              "example": {
+                "URL": "https://example.test/fobidden",
+                "Repeat": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Decision"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "operationId": "listEvents",
+        "tags": [
+          "events"
+        ],
+        "summary": "List security events",
+        "description": "Newest first, at most 500 entries on this instance.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Activity"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/clients": {
+      "get": {
+        "operationId": "listClients",
+        "tags": [
+          "clients"
+        ],
+        "summary": "List active penalties",
+        "description": "Time is the expiration timestamp. One client may have multiple penalties.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Activity"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/clients/{ip}": {
+      "delete": {
+        "operationId": "unblockClient",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Release a client",
+        "description": "Clear local counters and penalties for the IP. Idempotent.",
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "path",
+            "required": true,
+            "description": "IPv4 or IPv6 address.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {}
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPI",
+        "tags": [
+          "openapi.json"
+        ],
+        "summary": "Download this OpenAPI document",
+        "description": "Use the same editor key.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "EditorKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-WAF-Key",
+        "description": "Value of WAF_UI_SECRET."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ]
+      },
+      "RuleInput": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Display name, up to 160 UTF-8 bytes.",
+            "maxLength": 160
+          },
+          "Expr": {
+            "type": "string",
+            "description": "One Wirefilter expression.",
+            "minLength": 1
+          },
+          "Action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block",
+              "log",
+              "skip",
+              "rate",
+              "graylist",
+              "blacklist"
+            ]
+          },
+          "Disabled": {
+            "type": "boolean"
+          },
+          "Quiet": {
+            "type": "boolean",
+            "description": "Suppress this rule's events. Not valid for Log."
+          },
+          "SkipManaged": {
+            "type": "boolean"
+          },
+          "SkipRate": {
+            "type": "boolean"
+          },
+          "Limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "Period": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "By": {
+            "type": "string",
+            "enum": [
+              "ip",
+              "host",
+              "path"
+            ]
+          },
+          "Exceed": {
+            "type": "string",
+            "enum": [
+              "429",
+              "403"
+            ]
+          },
+          "Duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "Max": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Expr",
+          "Action"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "Action": {
+                  "const": "rate"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "Limit",
+                "Period",
+                "By",
+                "Exceed",
+                "Duration",
+                "Max"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "Action": {
+                  "type": "string",
+                  "enum": [
+                    "graylist",
+                    "blacklist"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "Duration",
+                "Max"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "Action": {
+                  "const": "skip"
+                }
+              }
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "required": [
+                    "SkipRate"
+                  ],
+                  "properties": {
+                    "SkipRate": {
+                      "const": true
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "SkipManaged"
+                  ],
+                  "properties": {
+                    "SkipManaged": {
+                      "const": true
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "RulePatch": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Display name, up to 160 UTF-8 bytes.",
+            "maxLength": 160
+          },
+          "Expr": {
+            "type": "string",
+            "description": "One Wirefilter expression.",
+            "minLength": 1
+          },
+          "Action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block",
+              "log",
+              "skip",
+              "rate",
+              "graylist",
+              "blacklist"
+            ]
+          },
+          "Disabled": {
+            "type": "boolean"
+          },
+          "Quiet": {
+            "type": "boolean",
+            "description": "Suppress this rule's events. Not valid for Log."
+          },
+          "SkipManaged": {
+            "type": "boolean"
+          },
+          "SkipRate": {
+            "type": "boolean"
+          },
+          "Limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "Period": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "By": {
+            "type": "string",
+            "enum": [
+              "ip",
+              "host",
+              "path"
+            ]
+          },
+          "Exceed": {
+            "type": "string",
+            "enum": [
+              "429",
+              "403"
+            ]
+          },
+          "Duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "Max": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Rule": {
+        "type": "object",
+        "properties": {
+          "ID": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Display name, up to 160 UTF-8 bytes.",
+            "maxLength": 160
+          },
+          "Expr": {
+            "type": "string",
+            "description": "One Wirefilter expression.",
+            "minLength": 1
+          },
+          "Action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block",
+              "log",
+              "skip",
+              "rate",
+              "graylist",
+              "blacklist"
+            ]
+          },
+          "Disabled": {
+            "type": "boolean"
+          },
+          "Quiet": {
+            "type": "boolean",
+            "description": "Suppress this rule's events. Not valid for Log."
+          },
+          "SkipManaged": {
+            "type": "boolean"
+          },
+          "SkipRate": {
+            "type": "boolean"
+          },
+          "Limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "Period": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "By": {
+            "type": "string",
+            "enum": [
+              "ip",
+              "host",
+              "path"
+            ]
+          },
+          "Exceed": {
+            "type": "string",
+            "enum": [
+              "429",
+              "403"
+            ]
+          },
+          "Duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "Max": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ID",
+          "Expr",
+          "Action"
+        ]
+      },
+      "Policy": {
+        "type": "object",
+        "properties": {
+          "Source": {
+            "type": "string",
+            "description": "Complete rules.txt content, including comments. Maximum 4 MiB."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Source"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "Mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "monitor",
+              "block"
+            ]
+          },
+          "StandardRule": {
+            "type": "string",
+            "description": "One expression or empty for all requests."
+          },
+          "RateRule": {
+            "type": "string",
+            "description": "Optional scope for the global limit."
+          },
+          "Limit": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Gray": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Black": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "GraySeconds": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "GrayCap": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "BlackSeconds": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Trusted": {
+            "type": "string",
+            "description": "Comma-separated trusted proxy CIDRs."
+          },
+          "Endpoint": {
+            "type": "string",
+            "description": "HTTPS JSON collector or empty."
+          },
+          "Modes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "traversal": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "script_markup": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "sql_union": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "sensitive_file": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "null_byte": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "Disabled": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "traversal",
+                "script_markup",
+                "sql_union",
+                "sensitive_file",
+                "null_byte"
+              ]
+            }
+          },
+          "BlockPage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "BLOCK_PAGE": {
+                "type": "string"
+              },
+              "BLOCK_TITLE": {
+                "type": "string"
+              },
+              "BLOCK_TAB_TITLE": {
+                "type": "string"
+              },
+              "BLOCK_BRAND": {
+                "type": "string"
+              },
+              "BLOCK_LABEL": {
+                "type": "string"
+              },
+              "BLOCK_TEXT": {
+                "type": "string"
+              },
+              "BLOCK_LINK_TEXT": {
+                "type": "string"
+              },
+              "BLOCK_LINK_URL": {
+                "type": "string"
+              },
+              "BLOCK_TARGETS": {
+                "type": "string"
+              },
+              "BLOCK_TARGET_LABELS": {
+                "type": "string"
+              },
+              "BLOCK_FRAME_MODE": {
+                "type": "string"
+              },
+              "BLOCK_BACKGROUND": {
+                "type": "string"
+              },
+              "BLOCK_FOREGROUND": {
+                "type": "string"
+              },
+              "BLOCK_ACCENT": {
+                "type": "string"
+              },
+              "BLOCK_AUTOPLAY": {
+                "type": "string"
+              },
+              "BLOCK_MUTED": {
+                "type": "string"
+              },
+              "BLOCK_LOOP": {
+                "type": "string"
+              },
+              "BLOCK_CONTROLS": {
+                "type": "string"
+              },
+              "BLOCK_SHOW_LINKS": {
+                "type": "string"
+              },
+              "BLOCK_SHOW_LOGO": {
+                "type": "string"
+              },
+              "BLOCK_TILE_WIDTH": {
+                "type": "string"
+              },
+              "BLOCK_GAP": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "Token": {
+            "type": "string",
+            "description": "Replacement bearer token. Omit to keep the current token on the same endpoint.",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Mode",
+          "StandardRule",
+          "RateRule",
+          "Limit",
+          "Gray",
+          "Black",
+          "GraySeconds",
+          "GrayCap",
+          "BlackSeconds",
+          "Trusted",
+          "Endpoint"
+        ]
+      },
+      "SettingsPatch": {
+        "type": "object",
+        "properties": {
+          "Mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "monitor",
+              "block"
+            ]
+          },
+          "StandardRule": {
+            "type": "string",
+            "description": "One expression or empty for all requests."
+          },
+          "RateRule": {
+            "type": "string",
+            "description": "Optional scope for the global limit."
+          },
+          "Limit": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Gray": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Black": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "GraySeconds": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "GrayCap": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "BlackSeconds": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "Trusted": {
+            "type": "string",
+            "description": "Comma-separated trusted proxy CIDRs."
+          },
+          "Endpoint": {
+            "type": "string",
+            "description": "HTTPS JSON collector or empty."
+          },
+          "Modes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "traversal": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "script_markup": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "sql_union": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "sensitive_file": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              },
+              "null_byte": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "monitor",
+                  "block"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "Disabled": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "traversal",
+                "script_markup",
+                "sql_union",
+                "sensitive_file",
+                "null_byte"
+              ]
+            }
+          },
+          "BlockPage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "BLOCK_PAGE": {
+                "type": "string"
+              },
+              "BLOCK_TITLE": {
+                "type": "string"
+              },
+              "BLOCK_TAB_TITLE": {
+                "type": "string"
+              },
+              "BLOCK_BRAND": {
+                "type": "string"
+              },
+              "BLOCK_LABEL": {
+                "type": "string"
+              },
+              "BLOCK_TEXT": {
+                "type": "string"
+              },
+              "BLOCK_LINK_TEXT": {
+                "type": "string"
+              },
+              "BLOCK_LINK_URL": {
+                "type": "string"
+              },
+              "BLOCK_TARGETS": {
+                "type": "string"
+              },
+              "BLOCK_TARGET_LABELS": {
+                "type": "string"
+              },
+              "BLOCK_FRAME_MODE": {
+                "type": "string"
+              },
+              "BLOCK_BACKGROUND": {
+                "type": "string"
+              },
+              "BLOCK_FOREGROUND": {
+                "type": "string"
+              },
+              "BLOCK_ACCENT": {
+                "type": "string"
+              },
+              "BLOCK_AUTOPLAY": {
+                "type": "string"
+              },
+              "BLOCK_MUTED": {
+                "type": "string"
+              },
+              "BLOCK_LOOP": {
+                "type": "string"
+              },
+              "BLOCK_CONTROLS": {
+                "type": "string"
+              },
+              "BLOCK_SHOW_LINKS": {
+                "type": "string"
+              },
+              "BLOCK_SHOW_LOGO": {
+                "type": "string"
+              },
+              "BLOCK_TILE_WIDTH": {
+                "type": "string"
+              },
+              "BLOCK_GAP": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "Token": {
+            "type": "string",
+            "description": "Replacement bearer token. Omit to keep the current token on the same endpoint.",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "Simulation": {
+        "type": "object",
+        "properties": {
+          "URL": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://"
+          },
+          "IP": {
+            "type": "string",
+            "default": "192.0.2.1"
+          },
+          "Method": {
+            "type": "string",
+            "default": "GET"
+          },
+          "Headers": {
+            "type": "string",
+            "description": "One Name: value per line. Include Cookie here."
+          },
+          "Source": {
+            "type": "string",
+            "description": "Optional unsaved replacement policy."
+          },
+          "Settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "Repeat": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 1
+          },
+          "Interval": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "URL"
+        ]
+      },
+      "Decision": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Zero means forwarded."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "retry": {
+            "type": "integer"
+          },
+          "rule": {
+            "type": "integer",
+            "description": "One-based rule number, or zero."
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "reason",
+          "retry",
+          "rule",
+          "trace"
+        ]
+      },
+      "Activity": {
+        "type": "object",
+        "properties": {
+          "Time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "IP": {
+            "type": "string"
+          },
+          "Method": {
+            "type": "string"
+          },
+          "Reason": {
+            "type": "string"
+          },
+          "Name": {
+            "type": "string"
+          },
+          "Rule": {
+            "type": "integer"
+          },
+          "Status": {
+            "type": "integer"
+          },
+          "Retry": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Time",
+          "IP",
+          "Method",
+          "Reason",
+          "Name",
+          "Rule",
+          "Status",
+          "Retry"
+        ]
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Malformed body, type or parameter",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Missing or invalid X-WAF-Key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Resource not found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error405": {
+        "description": "Unsupported method",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Concurrent change or last remaining rule",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error412": {
+        "description": "Stale If-Match",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Request exceeds size limit",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "Expected application/json",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "Invalid expression, settings or action",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error500": {
+        "description": "Persistence failure",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Editor is stopping",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

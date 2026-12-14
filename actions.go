@@ -6,16 +6,21 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
 // Plain expressions keep their original first-match block semantics.
+var validRuleID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
+
 type actionRule struct {
-	Expr, Name, Action, By, Exceed         string
-	Disabled, Quiet, SkipManaged, SkipRate bool
-	Limit, Period, Duration, Max           int
+	ID                                     string `json:",omitempty"`
+	Expr, Action                           string
+	Name, By, Exceed                       string `json:",omitempty"`
+	Disabled, Quiet, SkipManaged, SkipRate bool   `json:",omitempty"`
+	Limit, Period, Duration, Max           int    `json:",omitempty"`
 }
 
 func (a actionRule) validate() error {
@@ -69,6 +74,7 @@ func (a actionRule) validate() error {
 func (w *WAF) parseActions(data []byte) ([]byte, error) {
 	lines := bytes.Split(data, []byte("\n"))
 	number := 0
+	ids := map[string]bool{}
 	for i, line := range lines {
 		raw := bytes.TrimSpace(line)
 		if len(raw) == 0 || raw[0] == '#' {
@@ -81,6 +87,12 @@ func (w *WAF) parseActions(data []byte) ([]byte, error) {
 		var a actionRule
 		if err := decodeSettings(bytes.NewReader(raw), &a); err != nil {
 			return nil, fmt.Errorf("waf: line %d: Invalid rule options", i+1)
+		}
+		if a.ID != "" {
+			if !validRuleID.MatchString(a.ID) || ids[a.ID] {
+				return nil, fmt.Errorf("waf: line %d: Invalid or duplicate rule ID", i+1)
+			}
+			ids[a.ID] = true
 		}
 		if err := a.validate(); err != nil {
 			return nil, fmt.Errorf("waf: line %d: %w", i+1, err)

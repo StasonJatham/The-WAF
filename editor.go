@@ -118,6 +118,11 @@ func (d draft) simulate(policy *WAF) (any, error) {
 func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	out.Header().Set("Cache-Control", "no-store")
 	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	if r.Method == "GET" && r.URL.Path == "/docs" {
+		out.Header().Set("Content-Type", "text/html; charset=utf-8")
+		out.Write(apiDocs)
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/" {
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		out.Write(editorPage)
@@ -126,10 +131,18 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	e := w.editor
 	got := sha256.Sum256([]byte(r.Header.Get("X-WAF-Key")))
 	if subtle.ConstantTimeCompare(got[:], e.key[:]) != 1 {
-		http.Error(out, "Incorrect editor key", 401)
+		if isAPI(r.URL.Path) {
+			apiError(out, 401, "Incorrect editor key")
+		} else {
+			http.Error(out, "Incorrect editor key", 401)
+		}
 		return
 	}
 	out.Header().Set("Content-Type", "application/json")
+	if isAPI(r.URL.Path) {
+		w.api(out, r)
+		return
+	}
 	enc := json.NewEncoder(out)
 	if r.URL.Path == "/events" || r.URL.Path == "/clients" || r.URL.Path == "/unblock" {
 		w.activity(out, r)

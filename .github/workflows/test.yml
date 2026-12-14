@@ -14,6 +14,11 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.62.0
           npx playwright install --with-deps chromium --only-shell
           node tests/editor.cjs
+      - name: Verify REST CRUD and OpenAPI contracts
+        run: |
+          python3 -m venv "$RUNNER_TEMP/contract"
+          "$RUNNER_TEMP/contract/bin/pip" install openapi-spec-validator==0.9.0
+          WAF_PYTHON="$RUNNER_TEMP/contract/bin/python" node tests/api.cjs
       - name: Check optional test page
         env:
           BLOCK_PAGE: fobidden

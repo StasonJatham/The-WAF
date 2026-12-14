@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The WAF · API reference</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#16332c;background:#f5f8f6;font:15px/1.5 system-ui,sans-serif}
+header,form,details{background:white;border:1px solid #d4dfda}header{border-width:0 0 1px}
+main,nav{max-width:980px;margin:auto;padding:20px}nav,form,summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+a{color:#00634c}nav strong{margin-right:auto}h1{font-size:28px;letter-spacing:-1px;margin-bottom:6px}p{color:#446459}
+details,form{border-radius:10px;margin:12px 0;padding:16px}summary{cursor:pointer}summary span{color:#446459}
+b,button{background:#08664e;color:white;font-size:13px;border-radius:6px;padding:5px 10px}b.put,b.patch{background:#845516}b.delete{background:#a33527}b.get{background:#245d80}
+label{flex:1;min-width:170px}input,button{font:inherit;padding:9px 14px;border:1px solid #b9d1c9;border-radius:7px}input{width:100%;margin-top:4px}button{cursor:pointer;font-weight:600;align-self:end}
+pre{font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#eff5f2;padding:14px;border-radius:7px}code{overflow-wrap:anywhere}
+#problem{color:#a33527}small{color:#446459}h2{font-size:18px;margin-top:24px}
+@media(max-width:520px){main,nav{padding:12px}summary span{width:100%}form button{width:100%}}
+</style>
+<header><nav><strong>The WAF</strong><a href="/">Editor</a><a id="download" hidden download="openapi.json">Download OpenAPI</a></nav></header>
+<main>
+<h1>REST API</h1>
+<code>/api/v1</code> · OpenAPI 3.1
+<p>Use the editor key in <code>X-WAF-Key</code>. This page renders the specification locally. Examples use your shell’s <code>WAF_UI_SECRET</code> variable.</p>
+<form id="auth"><label>Editor key<input required id="key" type="password" autocomplete="off"></label><button>Open reference</button></form>
+<p id="problem" role="alert"></p>
+<div id="content" hidden>
+<label>Filter operations<input id="filter" type="search" placeholder="Method, path or description"></label>
+<div id="paths"></div><h2>Data models</h2><div id="schemas"></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+function el(parent,tag,text){
+ const node=document.createElement(tag)
+ node.textContent=text||''
+ parent.append(node)
+ return node
+}
+function render(spec){
+ const base=location.origin+spec.servers[0].url
+ $('download').href=URL.createObjectURL(new Blob([JSON.stringify(spec,null,2)],{type:'application/json'}))
+ $('download').hidden=false
+ for(const [path,methods] of Object.entries(spec.paths)){
+  for(const [method,op] of Object.entries(methods)){
+   const box=el($('paths'),'details')
+   const summary=el(box,'summary')
+   el(summary,'b',method.toUpperCase()).className=method
+   el(summary,'code',path)
+   el(summary,'span',op.summary)
+   el(box,'p',op.description)
+   for(const p of op.parameters)el(box,'p',p.in+' · '+p.name+' — '+p.description)
+   const body=op.requestBody?.content['application/json']
+   let cmd='curl -i -X '+method.toUpperCase()+' "' +base+path+'" -H "X-WAF-Key: $WAF_UI_SECRET"'
+   if(body){
+    el(box,'strong','Request · '+body.schema.$ref.split('/').pop())
+    cmd+=" \\\n  -H 'Content-Type: application/json' --data '"+JSON.stringify(body.example,null,2)+"'"
+   }
+   el(box,'pre',cmd)
+   for(const [code,res] of Object.entries(op.responses)){
+    const model=res.content?.['application/json']?.schema
+    const name=model?.$ref?.split('/').pop()||model?.items?.$ref?.split('/').pop()+'[]'
+    const description=res.description||spec.components.responses[res.$ref.split('/').pop()].description
+    el(box,'div',code+' · '+description+(model&&(model.$ref||model.items)?' · '+name:''))
+   }
+  }
+ }
+ for(const [name,schema] of Object.entries(spec.components.schemas)){
+  const box=el($('schemas'),'details')
+  el(box,'summary',name)
+  el(box,'pre',JSON.stringify(schema,null,2))
+ }
+ $('content').hidden=false
+ $('auth').hidden=true
+}
+$('auth').onsubmit=async e=>{
+ e.preventDefault()
+ $('problem').textContent=''
+ try{
+  const result=await fetch('/api/v1/openapi.json',{headers:{'X-WAF-Key':$('key').value}})
+  if(!result.ok)throw Error('Unable to load the reference. Check the editor key.')
+  render(await result.json())
+ }catch(err){$('problem').textContent=err.message}
+ finally{$('key').value=''}
+}
+$('filter').oninput=e=>{
+ for(const box of $('paths').children)box.hidden=!box.querySelector('summary').textContent.toLowerCase().includes(e.target.value.toLowerCase())
+}
+</script>
+</html>
