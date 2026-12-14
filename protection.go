@@ -150,7 +150,7 @@ func (w *WAF) configureSettings(cfg protectionSettings, live bool) error {
 	if err := cfg.validateCollector(); err != nil {
 		return err
 	}
-	w.page, err = renderPage(cfg.BlockPage)
+	w.page, err = preparePage(cfg.BlockPage, live)
 	if err != nil {
 		return err
 	}

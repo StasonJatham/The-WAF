@@ -52,7 +52,7 @@ func TestStandard(t *testing.T) {
 				t.Errorf("%s %s: %d", mode, target, got)
 			}
 		}
-		for _, target := range []string{"/folder/%252e%252e/file", "/folder/%25252e%25252e/file", "/.git/config", "/search?q=%3Cscript%3E", "/index?q=union+select+", "/file%00"} {
+		for _, target := range []string{"/folder/%252e%252e/file", "/folder/%25252e%25252e/file", "/.git/config", "/ETC/shadow", "/search?q=%3Cscript%3E", "/index?q=union+select+", "/file%00"} {
 			want := 200
 			if mode == "block" {
 				want = 403
@@ -161,5 +161,33 @@ func TestBadSettings(t *testing.T) {
 				t.Fatal("accepted invalid configuration")
 			}
 		})
+	}
+}
+
+func TestCollectorShutdown(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		close(started)
+		<-r.Context().Done()
+		close(stopped)
+	}))
+	defer server.Close()
+	original := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	defer func() { http.DefaultTransport = original }()
+	t.Setenv("WAF_LOG_ENDPOINT", server.URL)
+	w := testPolicy(t)
+	request(t, w, "/fobidden", "")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("collector was not contacted")
+	}
+	w.Cleanup()
+	select {
+	case <-stopped:
+	case <-time.After(750 * time.Millisecond):
+		t.Fatal("delivery still running after cleanup")
 	}
 }

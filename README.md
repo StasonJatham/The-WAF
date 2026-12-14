@@ -445,6 +445,19 @@ With the same image and browser dependencies, install `openapi-spec-validator==0
 
 ## Measurement
 
+Run the storefront checks with Docker and Node.js 24 or newer. The test starts an isolated app, plain Caddy and The WAF on ephemeral loopback ports. It installs six rules through the API and checks the app's request counter after each scenario, including blocked orders, checkout headers, login throttling and upstream errors.
+
+```sh
+docker build -t thewaf:local .
+node tests/storefront.cjs
+node tests/storefront.cjs --bench
+node tests/storefront.cjs --soak
+```
+
+Both benchmark modes warm each path and rotate the order of three 5,000-request rounds with 12 concurrent clients. Latencies are in milliseconds. The soak mode extends the reload test from 3 to 30 batches, each with 2,000 catalog requests, 40 policy updates and 40 debugger calls. Watch resident memory (VmRSS in KiB), threads and file descriptors across batches and after idle. Short runs can reveal growth trends but cannot rule out slow leaks.
+
+For in-process matching and debugger measurements, run the Go benchmarks in Docker.
+
 ```sh
 docker build --target benchmark --no-cache-filter benchmark --progress=plain .
 ```

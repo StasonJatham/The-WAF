@@ -155,8 +155,9 @@ func (w *WAF) Cleanup() error {
 		if p.standardScope != nil {
 			p.standardScope.Cleanup()
 		}
-		if p.logs != nil && p.logs.done != nil {
-			close(p.logs.done)
+		if p.logs != nil && p.logs.cancel != nil {
+			p.logs.cancel()
+			<-p.logs.done
 		}
 		w.guard = nil
 	}

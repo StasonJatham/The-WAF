@@ -24,7 +24,7 @@ func (p *protection) checkMode(name string) string {
 func (p *protection) standard(r *http.Request) string {
 	path, _, _ := strings.Cut(r.RequestURI, "?")
 	best := p.inspect(path)
-	if best != "" && p.checkMode(best) == "block" && best != "inspection_limit" {
+	if r.URL.RawQuery == "" || (best != "" && p.checkMode(best) == "block" && best != "inspection_limit") {
 		return best
 	}
 	other := p.inspect(strings.ReplaceAll(r.URL.RawQuery, "+", " "))
@@ -58,7 +58,8 @@ func (p *protection) inspect(s string) string {
 			}
 			best = "sql_union"
 		}
-		if !p.disabled["sensitive_file"] && sensitiveFile.MatchString(s) {
+		// Every sensitiveFile alternative starts with a dot or the word etc.
+		if !p.disabled["sensitive_file"] && strings.ContainsAny(s, ".eE") && sensitiveFile.MatchString(s) {
 			if p.checkMode("sensitive_file") == "block" {
 				return "sensitive_file"
 			}

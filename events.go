@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -16,29 +17,32 @@ type events struct {
 	history *history
 	*slog.Logger
 	queue   chan []byte
+	cancel  context.CancelFunc
 	done    chan struct{}
 	dropped atomic.Uint64
 }
 
 func newEvents(endpoint, token string, live bool) (*events, error) {
-	e := &events{history: new(history)}
-	var dst io.Writer = os.Stderr
 	if endpoint != "" {
 		u, err := httpsURL(endpoint)
 		if err != nil || u.Fragment != "" || u.Port() == "0" {
 			return nil, errors.New("WAF_LOG_ENDPOINT must be an HTTPS URL without credentials or fragment")
 		}
-		if !live {
-			return nil, nil
-		}
+	}
+	// Draft validation and the debugger never emit or retain events.
+	if !live {
+		return nil, nil
+	}
+	e := &events{history: new(history)}
+	var dst io.Writer = os.Stderr
+	if endpoint != "" {
 		e.queue = make(chan []byte, 512)
 		e.done = make(chan struct{})
 		dst = io.MultiWriter(dst, e)
 		client := &http.Client{Transport: http.DefaultTransport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		go e.send(client, endpoint, token)
-	}
-	if !live {
-		return nil, nil
+		ctx, cancel := context.WithCancel(context.Background())
+		e.cancel = cancel
+		go e.send(ctx, client, endpoint, token)
 	}
 	e.Logger = slog.New(slog.NewJSONHandler(dst, nil))
 	return e, nil
@@ -53,13 +57,14 @@ func (e *events) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (e *events) send(client *http.Client, endpoint, token string) {
+func (e *events) send(ctx context.Context, client *http.Client, endpoint, token string) {
+	defer close(e.done)
 	for {
 		select {
-		case <-e.done:
+		case <-ctx.Done():
 			return
 		case line := <-e.queue:
-			req, err := http.NewRequest("POST", endpoint, bytes.NewReader(line))
+			req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(line))
 			if err == nil {
 				req.Header.Set("Content-Type", "application/json")
 				if token != "" {

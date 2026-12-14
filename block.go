@@ -48,9 +48,12 @@ func httpsURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// Render once at startup. The proxy never fetches a configured URL.
-func renderBlockPage() ([]byte, error) { return renderPage(nil) }
-func renderPage(overrides map[string]string) ([]byte, error) {
+var pageColor = regexp.MustCompile("^#[0-9a-fA-F]{6}$")
+
+func renderBlockPage() ([]byte, error) { return preparePage(nil, true) }
+
+// Drafts validate options without rendering HTML. Targets are never fetched.
+func preparePage(overrides map[string]string, render bool) ([]byte, error) {
 	for k := range overrides {
 		switch k {
 		case "BLOCK_PAGE", "BLOCK_TITLE", "BLOCK_TAB_TITLE", "BLOCK_BRAND", "BLOCK_LABEL", "BLOCK_TEXT", "BLOCK_LINK_TEXT", "BLOCK_LINK_URL", "BLOCK_TARGETS", "BLOCK_TARGET_LABELS", "BLOCK_FRAME_MODE", "BLOCK_BACKGROUND", "BLOCK_FOREGROUND", "BLOCK_ACCENT", "BLOCK_AUTOPLAY", "BLOCK_MUTED", "BLOCK_LOOP", "BLOCK_CONTROLS", "BLOCK_SHOW_LINKS", "BLOCK_SHOW_LOGO", "BLOCK_TILE_WIDTH", "BLOCK_GAP":
@@ -117,13 +120,16 @@ func renderPage(overrides map[string]string) ([]byte, error) {
 			*dst = v
 		}
 	}
-	hex := regexp.MustCompile("^#[0-9a-fA-F]{6}$")
+
 	for key, dst := range map[string]*string{"BLOCK_BACKGROUND": &c.Background, "BLOCK_FOREGROUND": &c.Foreground, "BLOCK_ACCENT": &c.Accent} {
 		value := setting(key, *dst)
-		if !hex.MatchString(value) {
+		if !pageColor.MatchString(value) {
 			return nil, fmt.Errorf("%s must be a #RRGGBB color", key)
 		}
 		*dst = value[1:]
+	}
+	if !render {
+		return nil, nil
 	}
 	t, err := template.New(mode).Parse(string(bytes.Replace(src, []byte("<!-- logo -->"), logo, 1)))
 	if err != nil {
