@@ -10,16 +10,12 @@ void waf_free(void*);
 import "C"
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/binary"
 	"fmt"
-	"html"
-	"html/template"
 	"math/bits"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -37,47 +33,6 @@ func main() { caddycmd.Main() }
 
 //go:embed assets/logo.svg
 var logo []byte
-
-//go:embed assets/block.html
-var blockPage []byte
-
-//go:embed assets/fobidden.html
-var testPage []byte
-
-const demoTarget = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm"
-
-// Render once at startup. The proxy never fetches a configured URL.
-func embedPage(targets string) ([]byte, error) {
-	if strings.TrimSpace(targets) == "" {
-		targets = strings.TrimSuffix(strings.Repeat(demoTarget+",", 20), ",")
-	}
-	type frame struct{ Src, Label, VideoSrc string }
-	var frames []frame
-	for i, item := range strings.Split(targets, ",") {
-		raw := strings.TrimSpace(item)
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " \t\r\n\\") {
-			return nil, fmt.Errorf("BLOCK_TARGETS entry %d must be an absolute HTTPS URL without credentials", i+1)
-		}
-		f := frame{Src: u.String(), Label: u.Host}
-		switch strings.ToLower(path.Ext(u.Path)) {
-		case ".webm", ".mp4", ".m4v", ".ogv":
-			// srcdoc is parsed twice. Escape the inner attribute before html/template
-			// escapes the surrounding document attribute.
-			f.VideoSrc = html.EscapeString(f.Src)
-		}
-		frames = append(frames, f)
-	}
-	t, err := template.New("fobidden").Parse(string(testPage))
-	if err != nil {
-		return nil, err
-	}
-	var page bytes.Buffer
-	if err = t.Execute(&page, frames); err != nil {
-		return nil, err
-	}
-	return page.Bytes(), nil
-}
 
 type WAF struct {
 	File   string `json:"file"`
@@ -108,16 +63,9 @@ func (w *WAF) Provision(caddy.Context) error {
 	if err != nil {
 		return err
 	}
-	switch os.Getenv("BLOCK_PAGE") {
-	case "", "default":
-		w.page = bytes.Replace(blockPage, []byte("<!-- logo -->"), logo, 1)
-	case "fobidden":
-		w.page, err = embedPage(os.Getenv("BLOCK_TARGETS"))
-		if err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("BLOCK_PAGE must be default or fobidden")
+	w.page, err = renderBlockPage()
+	if err != nil {
+		return err
 	}
 	if err := w.compile(data); err != nil {
 		return err

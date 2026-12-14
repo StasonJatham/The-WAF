@@ -120,18 +120,22 @@ func BenchmarkLargePolicy(b *testing.B) {
 }
 
 func TestEmbedPage(t *testing.T) {
-	page, err := embedPage("")
+	t.Setenv("BLOCK_PAGE", "fobidden")
+	t.Setenv("BLOCK_TARGETS", "")
+	page, err := renderBlockPage()
 	if err != nil || strings.Count(string(page), "<iframe ") != 20 || strings.Count(string(page), "autoplay muted loop playsinline controls") != 20 {
 		t.Fatal("missing default embeds", err)
 	}
 	for _, bad := range []string{"dQw4w9WgXcQ", "//example.org", "https://example.org,", "javascript:alert(1)", "https://user@example.com", "https:///empty", "http://example.org"} {
-		if _, err := embedPage(bad); err == nil {
+		t.Setenv("BLOCK_TARGETS", bad)
+		if _, err := renderBlockPage(); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
 	const target = "https://example.org/embed?a=1&b=2#part"
 	const video = "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
-	page, err = embedPage(target + ", " + video + ", " + target)
+	t.Setenv("BLOCK_TARGETS", target+", "+video+", "+target)
+	page, err = renderBlockPage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,5 +163,66 @@ func BenchmarkHostPolicy(b *testing.B) {
 		if w.match(r) != 5000 {
 			b.Fatal("wrong host match")
 		}
+	}
+}
+
+func TestBlockSettings(t *testing.T) {
+	t.Setenv("BLOCK_TITLE", "Stop <script>")
+	t.Setenv("BLOCK_TAB_TITLE", "Demo tab")
+	t.Setenv("BLOCK_TEXT", "Try A & B")
+	t.Setenv("BLOCK_SHOW_LOGO", "false")
+	t.Setenv("BLOCK_BACKGROUND", "#123abc")
+	t.Setenv("BLOCK_LINK_URL", "https://example.org/help")
+	t.Setenv("BLOCK_LINK_TEXT", "Get help")
+	t.Setenv("BLOCK_TARGETS", "https://example.org/demo.mp4")
+	t.Setenv("BLOCK_TARGET_LABELS", "Test clip")
+	t.Setenv("BLOCK_AUTOPLAY", "false")
+	t.Setenv("BLOCK_LOOP", "false")
+	t.Setenv("BLOCK_GAP", "0")
+	for _, mode := range []string{"default", "fobidden"} {
+		t.Setenv("BLOCK_PAGE", mode)
+		b, err := renderBlockPage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, part := range []string{"<title>Demo tab</title>", "Stop &lt;script&gt;", "Try A &amp; B", "#123abc", "https://example.org/help", "Get help"} {
+			if !strings.Contains(s, part) {
+				t.Errorf("%s missing %s", mode, part)
+			}
+		}
+		if strings.Contains(s, "<svg") || strings.Contains(s, "ZgotmplZ") {
+			t.Fatal("unexpected output", s)
+		}
+		if mode == "fobidden" && (!strings.Contains(s, "Test clip") || strings.Contains(s, "autoplay") || !strings.Contains(s, "gap:0px") || !strings.Contains(s, "muted playsinline controls")) {
+			t.Fatal(s)
+		}
+	}
+	for key, value := range map[string]string{"BLOCK_GAP": "-1", "BLOCK_TILE_WIDTH": "0", "BLOCK_BACKGROUND": "red;", "BLOCK_SHOW_LINKS": "maybe", "BLOCK_LINK_URL": "javascript:x", "BLOCK_TARGET_LABELS": "a,b"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			if _, err := renderBlockPage(); err == nil {
+				t.Fatal("accepted invalid option")
+			}
+		})
+	}
+}
+
+func TestWebsiteFrames(t *testing.T) {
+	t.Setenv("BLOCK_PAGE", "fobidden")
+	t.Setenv("BLOCK_FRAME_MODE", "iframe")
+	t.Setenv("BLOCK_TARGETS", "https://example.org/docs?first=1&last=2#details,https://example.org/demo.mp4")
+	t.Setenv("BLOCK_SHOW_LINKS", "false")
+	page, err := renderBlockPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(page)
+	if strings.Count(s, "<iframe ") != 2 || strings.Contains(s, "srcdoc=") || strings.Contains(s, "<a ") || !strings.Contains(s, `src="https://example.org/docs?first=1&amp;last=2#details"`) || !strings.Contains(s, `src="https://example.org/demo.mp4"`) {
+		t.Fatal(s)
+	}
+	t.Setenv("BLOCK_FRAME_MODE", "unknown")
+	if _, err := renderBlockPage(); err == nil {
+		t.Fatal("invalid mode accepted")
 	}
 }

@@ -21,8 +21,7 @@ check_block() {
   if [ "${BLOCK_PAGE:-default}" = fobidden ]; then
     [ "$(printf '%s\n' "$response" | grep -c '<iframe .*src="https://')" = "$frames" ]
   else
-    printf '%s\n' "$response" | grep -q '<h1>Request blocked</h1>'
-    printf '%s\n' "$response" | grep -q '<svg '
+    printf '%s\n' "$response" | grep -q '<h1>'
     case "$response" in *'<iframe'*) exit 1;; esac
   fi
 }

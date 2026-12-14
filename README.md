@@ -120,24 +120,66 @@ The default response is embedded in the binary and makes no external requests.
 
 <img src="docs/screenshots/blocked.png" width="580" alt="The WAF default 403 Request blocked page">
 
+#### Customize the response
+
+Edit [the example settings](.env.example) in your local `.env`. These settings work with both page styles. Run `docker compose up -d` to apply them without rebuilding the image. The middleware renders the HTML once at startup and keeps the HTTP status at 403.
+
+```dotenv
+BLOCK_TITLE="Access restricted"
+BLOCK_TAB_TITLE="403 · Example"
+BLOCK_TEXT="If you need access, contact our support team."
+BLOCK_LABEL="403 / ACCESS RESTRICTED"
+BLOCK_BRAND="Example"
+BLOCK_SHOW_LOGO=false
+BLOCK_LINK_URL=https://example.org/help
+BLOCK_LINK_TEXT="Get help"
+BLOCK_BACKGROUND="#102923"
+BLOCK_FOREGROUND="#f5f8f6"
+BLOCK_ACCENT="#77f5bc"
+```
+
+`BLOCK_TITLE` changes the heading. `BLOCK_TAB_TITLE` overrides the browser tab title. `BLOCK_TEXT` is plain text and `BLOCK_LABEL` is the small line above the heading. Empty values use the page defaults. Leave `BLOCK_LINK_URL` blank to omit the help link. Use a full HTTPS URL and quote hex colors so the leading `#` survives parsing.
+
 #### Configure the optional test page
 
 Set `BLOCK_PAGE=fobidden` and leave `BLOCK_TARGETS` empty to reproduce this 20-tile example. Run `docker compose up -d` and open [the custom 403 page](http://localhost:8080/fobidden). The grid adapts to the available width.
 
 ![The custom 403 page showing 20 square tiles in five columns, each playing the MDN flower video](docs/screenshots/custom.png)
 
-To use your own content, set both variables in `.env` and run `docker compose up -d` again.
+**Any HTTPS webpage can be a target.** Set these values in `.env` and run `docker compose up -d`. In `iframe` mode every URL becomes an iframe source, regardless of provider, path or extension. Browsers enforce the destination’s framing policy. The WAF never fetches or proxies these pages.
 
 ```dotenv
 BLOCK_PAGE=fobidden
-BLOCK_TARGETS=https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm,https://example.org/embed,https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm
+BLOCK_FRAME_MODE=iframe
+BLOCK_TARGETS=https://example.org/,https://example.com/?page=2#details
+BLOCK_TARGET_LABELS="Homepage,Details"
 ```
 
-`BLOCK_TARGETS` accepts only absolute HTTPS URLs without credentials. Use the provider’s iframe source URL, not a video ID or a watch page. Each entry creates one iframe in order, including duplicates. The example uses the same video twice and a placeholder URL once. Replace the placeholder with a real embed URL. Encode literal commas as `%2C`. Blank settings default to 20 copies of the MDN sample video.
+For a mix of websites and direct video files, use the default `auto` mode. Replace the previous example with the following settings.
 
-Direct `.mp4`, `.webm`, `.m4v` and `.ogv` videos start muted and loop as their frames load. Each player has pause and audio controls. For hosted players, supply the provider’s HTTPS embed URL with its supported autoplay and mute options. The page grants iframe autoplay permission. The browser and provider decide whether playback starts.
+```dotenv
+BLOCK_PAGE=fobidden
+BLOCK_FRAME_MODE=auto
+BLOCK_TARGETS=https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm,https://example.org/,https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm
+BLOCK_TARGET_LABELS="First clip,Homepage,Replay"
+```
 
-Use trusted embed URLs only. Visitors’ browsers load frames directly as they approach the viewport. Each frame has a direct link because sites can disallow framing or require features the sandbox restricts. Use [localhost for the demo](http://localhost:8080/fobidden). Invalid entries stop startup. The list applies to every block when `BLOCK_PAGE=fobidden`. The default page loads no external resources.
+`BLOCK_TARGETS` accepts only absolute HTTPS URLs without credentials. Use complete URLs including the scheme. Each entry creates one iframe in order, including duplicates. The mixed example uses the same video twice and a website once. Encode literal commas as `%2C`. Blank settings default to 20 copies of the MDN sample video.
+
+| Tile setting | Default | Effect |
+| --- | --- | --- |
+| `BLOCK_TARGET_LABELS` | Hostnames | Comma-separated captions in target order, e.g. `First clip,Help,Replay` for the three URLs above. Leave an individual caption empty to use its hostname. |
+| `BLOCK_SHOW_LINKS` | `true` | Show a direct link below each iframe. |
+| `BLOCK_TILE_WIDTH` | `210` | Preferred minimum tile width in pixels (120–1280). Tiles shrink on narrow screens. |
+| `BLOCK_GAP` | `14` | Spacing between tiles in pixels (0–96). |
+| `BLOCK_AUTOPLAY` | `true` | Request automatic playback and grant iframe autoplay permission. |
+| `BLOCK_MUTED` | `true` | Start direct videos muted. Browsers may prevent unmuted autoplay. |
+| `BLOCK_LOOP` | `true` | Replay direct videos when they finish. |
+| `BLOCK_CONTROLS` | `true` | Display native playback controls for direct videos. |
+
+By default, direct `.mp4`, `.webm`, `.m4v` and `.ogv` videos start muted and loop as their frames load. Each player has pause and audio controls. For hosted players, supply the provider’s HTTPS embed URL with its supported autoplay and mute options. The page grants iframe autoplay permission. The browser and provider decide whether playback starts.
+
+Use trusted embed URLs only. Visitors’ browsers load frames directly as they approach the viewport. Keep direct links enabled because sites can disallow framing or require features the sandbox restricts. Use [localhost for the demo](http://localhost:8080/fobidden). Invalid entries stop startup. The list applies to every block when `BLOCK_PAGE=fobidden`. The default page loads no external resources.
 
 ## Rule examples
 
@@ -160,7 +202,7 @@ docker compose run --rm --no-deps waf validate --config /etc/caddy/Caddyfile &&
   docker compose up -d --force-recreate waf
 ```
 
-Empty policies, unknown fields, unsupported functions and invalid regexes fail startup. The active process keeps its compiled policy until you apply the edited file or save in the editor. Customize [the page](assets/block.html) or [logo](assets/logo.svg) and rebuild to change the embedded branding.
+Empty policies, unknown fields, unsupported functions and invalid regexes fail startup. The active process keeps its compiled policy until you apply the edited file or save in the editor. To replace the bundled [SVG logo](assets/logo.svg), edit the asset and rebuild.
 
 ## Compatibility
 

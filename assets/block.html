@@ -3,25 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Request blocked · The WAF</title>
+  <title>{{.TabTitle}}</title>
   <style>
     * { box-sizing: border-box }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center;
-           background: #f5f8f6; color: #102923; font: 1rem/1.6 system-ui, sans-serif }
+           background: #{{.Background}}; color: #{{.Foreground}}; font: 1rem/1.6 system-ui, sans-serif }
     main { width: min(100%, 34rem); padding: 2rem }
     header { display: flex; align-items: center; gap: .7rem; font-size: 1.25rem; font-weight: 700 }
     svg { width: 2.5rem; height: 2.5rem }
-    small { display: block; margin-top: 4rem; color: #196249; font: bold .85rem monospace }
+    small { display: block; margin-top: 4rem; color: #{{.Accent}}; font: bold .85rem monospace }
     h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 7vw, 3rem); line-height: 1.1; letter-spacing: -.045em }
-    p { color: #445952 }
+    main { overflow-wrap: anywhere }
+    p { white-space: pre-line; opacity: .84 }
+    a { color: #{{.Accent}}; font-weight: 600 }
   </style>
 </head>
 <body>
   <main>
-    <header><!-- logo --> The WAF</header>
-    <small>403 / FORBIDDEN</small>
-    <h1>Request blocked</h1>
-    <p>This request matched a firewall rule. If you think this was a mistake, contact the site owner.</p>
+    <header>{{if .ShowLogo}}<!-- logo -->{{end}} {{.Brand}}</header>
+    <small>{{.Label}}</small>
+    <h1>{{.Title}}</h1>
+    {{with .Text}}<p>{{.}}</p>{{end}}
+    {{if .LinkURL}}<a href="{{.LinkURL}}" rel="noopener noreferrer">{{.LinkText}}</a>{{end}}
   </main>
 </body>
 </html>
