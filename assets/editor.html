@@ -61,7 +61,7 @@ section{container-type:inline-size;padding:24px 26px}
 #raw{margin:18px 0 6px}
 .actions button{font-size:13px}
 #expr{min-height:110px}
-#more{padding-inline:0}
+
 #status:empty,#loginError:empty{display:none}
 #result:not(:empty){border:1px solid var(--line)}
 #result.error{border-color:#f1cfc7}
@@ -181,7 +181,25 @@ details label{margin-top:10px}
 #workspace{flex-wrap:wrap;max-width:100%;gap:3px}
 #workspace button{flex:auto}
 #workflow,#actionFields{display:grid;gap:12px}
-#workflow{margin:14px 0 18px}
+#workflow{padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.matchHeading{justify-content:space-between;flex-wrap:wrap}
+.logic{margin-top:12px;flex-wrap:wrap}
+.logic select{margin:0;color:var(--green);font-weight:600}
+.logic:not(:first-child){padding-top:12px;border-top:1px solid var(--line)}
+.logic+.condition{margin-top:4px}
+.logic .tick:has(:checked){color:var(--green);font-weight:700}
+#preview{margin-top:14px;border-radius:7px;background:#f3f7f5;padding:0 12px;min-width:0}
+#preview summary{font-size:13px;line-height:24px;padding:8px 0}
+#preview code{display:block;padding-bottom:12px;font-size:13px}
+.actionChoice{display:grid;grid-template-columns: minmax(180px,30%) 1fr;align-items:center;gap:14px}
+.actionChoice select{margin:0}
+@container(min-width:420px){#quota{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(min-width:700px){#quota{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container(max-width:470px){
+ .actionChoice{grid-template-columns:1fr;gap:8px}
+ .matchHeading .tabs{width:100%;margin:0}
+ .matchHeading .tabs button{flex:1}
+}
 #actionFields{margin:16px 0;padding:16px 0;border-block:1px solid var(--line)}
 #actionFields p{margin:0}
 .tick{display:flex;align-items:center;gap:8px;min-height:36px}
@@ -204,7 +222,9 @@ details label{margin-top:10px}
 #activity .head{position:static}
 #options>section[hidden]+section{border-top:0}
 .group{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px;container-type:inline-size}
-#groupButtons{display:flex;flex-wrap:wrap}
+#groupButtons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#groupButtons button{color:var(--green);padding:6px 10px;font-size:13px}
+@container(max-width:340px){#groupButtons button{padding-inline:6px}}
 @media(max-width:740px){.eventRow{grid-template-columns:1fr 1fr;padding:12px}.group{padding:6px}#workspace button{font-size:13px;padding:6px}#filterRow{padding:0 12px 12px}}
 </style>
 <nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><a href="/docs" target="_blank" rel="noopener" style="color:var(--green);font-size:14px">API</a><button hidden id="logout" class="link">Sign out</button></div></nav>
@@ -281,17 +301,23 @@ details label{margin-top:10px}
 <div class="row" id="pages"><button id="prev" aria-label="Previous page">←</button><span id="range"></span><button id="next" aria-label="Next page">→</button></div></div></aside>
 <div>
 <section>
-<div class="row"><h2 id="title" tabindex="-1"></h2><span class="spacer"></span><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
-<div id="workflow"><label>Rule name<input id="ruleName" placeholder="Give this rule a name" maxlength="120"></label>
-<div class="row"><label class="tick"><input type="checkbox" id="enabled">Enabled</label><span class="spacer"></span><button id="duplicate" class="link">Duplicate</button></div>
-<h2>When requests match</h2></div>
+<div id="workflow">
+<div class="row"><h2 id="title" tabindex="-1"></h2><span class="spacer"></span><label class="tick"><input type="checkbox" id="enabled">Enabled</label><button id="duplicate" class="link">Duplicate</button></div>
+<label>Rule name<input id="ruleName" placeholder="e.g. Limit login attempts" maxlength="120"></label>
+</div>
+<div class="row matchHeading"><h2>When requests match</h2><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
 <div id="conditions"></div>
-<div id="groupButtons"><button id="more" class="link">＋ Add condition</button><button id="addGroup" class="link">＋ Add group</button></div>
+<div id="groupButtons">
+<button id="more" title="Require another condition">＋ AND</button>
+<button id="moreOr" title="Match an alternative condition">＋ OR</button>
+<button id="addGroup" class="link">＋ Add group</button>
+</div>
+<details id="preview" open><summary>Expression preview</summary><code id="previewText"></code></details>
 <label id="raw">Rule expression<textarea rows="3" id="expr" spellcheck="false"></textarea></label>
 <div id="actionFields">
 <h2>Then take action</h2>
-<label>Action<select id="action"><option value="block">Block</option><option value="allow">Allow</option><option value="log">Log</option><option value="rate">Rate limit</option><option value="graylist">Graylist</option><option value="blacklist">Blacklist</option><option value="skip">Skip</option></select></label>
-<p id="actionHelp"></p>
+<div class="actionChoice"><select id="action" aria-label="Action" aria-describedby="actionHelp"><option value="block">Block</option><option value="allow">Allow</option><option value="log">Log</option><option value="rate">Rate limit</option><option value="graylist">Graylist</option><option value="blacklist">Blacklist</option><option value="skip">Skip</option></select>
+<p id="actionHelp" aria-live="polite"></p></div>
 <div class="pairs" id="quota">
 <label>Requests<input id="quotaCount" inputmode="numeric"></label>
 <label>Period (seconds)<input id="period" inputmode="numeric"></label>
@@ -429,7 +455,7 @@ function readAction(){
   a.Duration=number(ui.duration)
   a.Max=ui.escalate.checked?number(ui.cap):a.Duration
  }
- return a.Action==='block'&&Object.keys(a).length===2?a.Expr:JSON.stringify(a)
+ return a
 }
 function actionFields(){
  const action=ui.action.value
@@ -440,6 +466,15 @@ function actionFields(){
  ui.record.disabled=action==='log'
  if(ui.record.disabled)ui.record.checked=true
  ui.actionHelp.textContent=actionHelp[action]
+ if(action==='rate'){
+  const {Limit,Period,Duration,By,Exceed,Max}=readAction()
+  if(Limit&&Period&&Duration){
+   const key={ip:'IP',host:'IP and host',path:'IP and path'}[By]
+   const seconds=n=>n+(n===1?' second':' seconds')
+   ui.actionHelp.textContent='After '+Limit+(Limit===1?' request':' requests')+' per '+seconds(Period)+' for each '+key+', return '+Exceed+' for '+seconds(Duration)+'.'
+   if(Max>Duration)ui.actionHelp.textContent+=' Repeat penalties double up to '+seconds(Max)+'.'
+  }
+ }
 }
 function selectAction(a){
  ui.ruleName.value=a.Name||''
@@ -634,10 +669,21 @@ function draw(container,parts,compose,scope){
  container.replaceChildren()
  parts.forEach((part,i)=>{
   const logic=document.createElement('div')
-  logic.className='row'
+  logic.className='row logic'
   container.append(logic)
-  if(i)control(logic,'Join',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()}).className='join'
-  control(logic,'Condition',{yes:'Match',no:'NOT'},part.neg?'no':'yes',v=>{part.neg=v==='no';compose()})
+  if(i){
+   const join=control(logic,'',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()})
+   join.className='join'
+   join.setAttribute('aria-label','Join with previous condition')
+  }
+  const invert=document.createElement('label')
+  invert.className='tick'
+  const neg=document.createElement('input')
+  neg.type='checkbox'
+  neg.checked=!!part.neg
+  neg.onchange=()=>{part.neg=neg.checked;compose()}
+  invert.append(neg,part.children?'Invert group (NOT)':'Invert match (NOT)')
+  logic.append(invert)
   if(part.children){
    const group=document.createElement('div')
    group.className='group'
@@ -664,7 +710,7 @@ function draw(container,parts,compose,scope){
   })
   control(row,'Operator',part.field==='ip.src'?{eq:'equals',ne:'does not equal'}:operators,part.op,v=>{part.op=v;compose()})
   const value=control(row,'Value',null,part.value,v=>{part.value=v;compose()})
-  value.placeholder=part.field==='ip.src'?'192.0.2.1':'Enter a value'
+  value.placeholder=({'ip.src':'192.0.2.1','http.request.method':'POST','http.host':'example.com','http.request.uri.path':'/login','http.request.scheme':'https'})[part.field]||'Enter a value'
   if(scope||parts.length>1){
    const remove=document.createElement('button')
    remove.textContent='×';remove.setAttribute('aria-label','Remove condition '+(i+1))
@@ -687,7 +733,7 @@ function expression(parts){
  }).join('')
 }
 function compose(){
- ui.expr.value=expression(parts)
+ ui.previewText.textContent=ui.expr.value=expression(parts)
  changed()
 }
 function mode(visual){
@@ -695,7 +741,8 @@ function mode(visual){
  ui.builder.setAttribute('aria-pressed',visual)
  ui.manual.setAttribute('aria-pressed',!visual)
  ui.conditions.hidden=ui.groupButtons.hidden=!visual
- if(visual)build()
+ ui.preview.hidden=!visual
+ if(visual){ui.previewText.textContent=ui.expr.value;build()}
 }
 function show(){
  ui.title.textContent='Rule '+(current+1)
@@ -723,11 +770,18 @@ ui.builder.onclick=()=>{
  if(!parsed)compose()
 }
 ui.manual.onclick=()=>{mode(false);ui.expr.focus()}
-ui.more.onclick=()=>{parts.push({join:'and',field:'http.request.method',op:'eq',value:'GET'});build();compose()}
+function addCondition(join){
+ parts.push({join,field:'http.request.method',op:'eq',value:'GET'})
+ build();compose()
+ ui.conditions.lastElementChild.querySelector('select').focus()
+}
+ui.more.onclick=()=>addCondition('and')
+ui.moreOr.onclick=()=>addCondition('or')
 ui.expr.oninput=changed
 function changed(){
  const line=indices[current]
- lines[line]=readAction()
+ const a=readAction()
+ lines[line]=a.Action==='block'&&Object.keys(a).length===2?a.Expr:JSON.stringify(a)
  track(line)
  const button=ui.list.querySelector('[aria-current=true]')
  if(button)populate(button,current)
@@ -970,7 +1024,9 @@ function validate(){
  ui.save.disabled=true;rulesValid=false;enableTest()
  ui.reset.hidden=!dirty()
  ui.jump.hidden=true
+ if(ui.status.nextElementSibling===ui.actionFields)ui.actionFields.after(ui.status)
  function invalid(i,text){
+  if(i===current)ui.actionFields.before(ui.status)
   message(ui.status,'Rule '+(i+1)+': '+text,true)
   ui.jump.hidden=i===current
   ui.jump.textContent='Go to rule '+(i+1)

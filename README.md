@@ -85,7 +85,7 @@ Choose **Add rule**, give it a name, add conditions or groups, then pick an acti
 
 To protect login submissions without counting other API traffic, try this example.
 
-1. Choose **Add rule**, name it **Login requests** and set **URI path equals /login** AND **Method equals POST**.
+1. Choose **Add rule**, name it **Login requests** and set **URI path equals /login**, then choose **＋ AND** and set **Method equals POST**. Check the expression preview before choosing an action.
 2. Select **Rate limit**, set **Requests** to 5 and **Period** to 60 seconds. Choose **Client IP**, **Limit · 429**, and a 300-second penalty.
 3. Enable **Double repeat penalties** and set the maximum to 3,600 seconds. Test six consecutive POST requests in **Repeat requests**. Only the sixth should receive 429. Test a different route before saving.
 
