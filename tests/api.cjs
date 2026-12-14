@@ -25,7 +25,7 @@ async function call(method,path,status,body,etag,secret=key){
  assert.equal(res.status,status,method+' '+path+' '+text.slice(0,200))
  assert(!text.includes(key))
  const data=text?JSON.parse(text):undefined
- const route=path.split('?')[0].replace(/^\/rules\/.+/,'/rules/{id}').replace(/^\/clients\/.+/,'/clients/{ip}')
+ const route=path.split('?')[0].replace(/^\/lists\/.+/,'/lists/{name}').replace(/^\/rules\/.+/,'/rules/{id}').replace(/^\/clients\/.+/,'/clients/{ip}')
  exchanges.push([route,method.toLowerCase(),status,body,data])
  if(status>=400)assert(data.error)
  else {
@@ -146,6 +146,37 @@ async function live(path,status){
   await call('DELETE','/rules/'+last.ID,409)
   await call('PUT','/policy',200,initial.data)
   await live('/rest-test',200)
+  for(const Expr of ['ip.src.country eq "DE"','waf.utc.hour eq 28','cidr(ip.src, 40) eq 192.0.2.0','url_decode(http.request.uri.query, "xyz") eq "x"']){
+   await call('POST','/rules',422,{Action:'block',Expr})
+  }
+  const jsonRule={Action:'block',Expr:'lookup_json_integer(http.request.body.raw, "/order/quantity") gt 2'}
+  const bodyProbe={URL:'https://shop.test/checkout',Method:'POST',Body:JSON.stringify({order:{quantity:3}}),Source:JSON.stringify(jsonRule)}
+  assert.equal((await call('POST','/simulate',200,bodyProbe)).data[0].status,403)
+  await call('POST','/simulate',422,{...bodyProbe,ResponseStatus:0})
+  const office={Name:'office',Type:'ip',Values:['192.0.2.0/24']}
+  await call('GET','/lists',401,undefined,null,'wrong')
+  await call('POST','/lists',422,{...office,Values:['bad']})
+  const listRev=(await call('POST','/lists',201,office)).etag
+  assert.deepEqual((await call('GET','/lists',200)).data,[office])
+  await call('POST','/lists',422,office)
+  const ref=await call('POST','/rules',201,{Expr:'ip.src in $office',Action:'block'})
+  await call('DELETE','/lists/office',412,undefined,listRev)
+  await call('DELETE','/lists/office',422)
+  const probe={URL:'https://example.test/office',IP:'192.0.2.1'}
+  assert.equal((await call('POST','/simulate',200,probe)).data[0].status,403)
+  await call('PUT','/lists/office',200,{...office,Values:['198.51.100.0/24']})
+  assert.equal((await call('POST','/simulate',200,probe)).data[0].status,0)
+  assert.deepEqual((await call('GET','/lists/office',200)).data.Values,['198.51.100.0/24'])
+  await call('DELETE','/rules/'+ref.data.ID,204)
+  await call('DELETE','/lists/office',204)
+  await call('GET','/lists/office',404)
+  const responseRate={Action:'rate',Expr:'http.request.uri.path eq "/office"',Limit:2,Period:60,By:'ip',Duration:60,Max:60,Exceed:'429',ResponseCodes:'401,404',ResponseHeader:'X-Result',ResponseValue:'deny'}
+  await call('POST','/rules',422,{...responseRate,ResponseCodes:'401,401'})
+  await call('POST','/rules',422,{...responseRate,ResponseCodes:'600'})
+  await call('POST','/rules',201,responseRate)
+  const simulation={...probe,ResponseStatus:401,ResponseHeaders:'X-Result: deny',Repeat:3}
+  assert.deepEqual((await call('POST','/simulate',200,simulation)).data.map(x=>x.status),[0,0,429])
+  await call('PUT','/policy',200,initial.data)
   for(const entry of Object.values(spec.paths))for(const op of Object.values(entry))assert(covered.has(op.operationId),op.operationId)
   execFileSync(process.env.WAF_PYTHON||'python3',['tests/contract.py'],{input:JSON.stringify(exchanges),stdio:['pipe','inherit','inherit']})
   console.log(covered.size+' OpenAPI operations, live CRUD, persistence, rollback, UI and auth PASS')

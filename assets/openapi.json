@@ -1253,6 +1253,336 @@
           }
         }
       }
+    },
+    "/lists": {
+      "get": {
+        "operationId": "listLists",
+        "tags": [
+          "rules"
+        ],
+        "summary": "List reusable lists",
+        "description": "Lists share the policy revision. Reference with ip.src in $office. Writes recompile the policy and reset custom counters. Referenced lists cannot be deleted.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleList"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createList",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Create a named list",
+        "description": "Lists share the policy revision. Reference with ip.src in $office. Writes recompile the policy and reset custom counters. Referenced lists cannot be deleted.",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleList"
+              },
+              "example": {
+                "Name": "office",
+                "Type": "ip",
+                "Values": [
+                  "192.0.2.0/24"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "Path of the created list.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/lists/{name}": {
+      "get": {
+        "operationId": "getList",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Read a list",
+        "description": "Lists share the policy revision. Reference with ip.src in $office. Writes recompile the policy and reset custom counters. Referenced lists cannot be deleted.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Immutable list name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceList",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Replace a named list",
+        "description": "Lists share the policy revision. Reference with ip.src in $office. Writes recompile the policy and reset custom counters. Referenced lists cannot be deleted.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Immutable list name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleList"
+              },
+              "example": {
+                "Name": "office",
+                "Type": "ip",
+                "Values": [
+                  "192.0.2.0/24"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteList",
+        "tags": [
+          "rules"
+        ],
+        "summary": "Delete an unused list",
+        "description": "Lists share the policy revision. Reference with ip.src in $office. Writes recompile the policy and reset custom counters. Referenced lists cannot be deleted.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Immutable list name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional quoted ETag from the policy or settings response. A stale revision returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {
+              "ETag": {
+                "description": "Quoted revision shared by the resource family.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1287,7 +1617,7 @@
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
+            "description": "One Wirefilter expression. Supports named lists (ip.src in $office). Conditions and action settings must be unique. Available fields and functions are listed in x-rule-language.",
             "minLength": 1
           },
           "Action": {
@@ -1350,6 +1680,20 @@
             "minimum": 1,
             "maximum": 86400,
             "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          },
+          "ResponseCodes": {
+            "type": "string",
+            "description": "Rate only. Count completed responses with any selected status. Comma separated, unique.",
+            "pattern": "^([2-5][0-9]{2}(,[2-5][0-9]{2})*)?$",
+            "maxLength": 2047
+          },
+          "ResponseHeader": {
+            "type": "string",
+            "description": "Rate only. Require this response header, combined with response codes using AND."
+          },
+          "ResponseValue": {
+            "type": "string",
+            "description": "Exact value for ResponseHeader. Empty means any present value."
           }
         },
         "additionalProperties": false,
@@ -1441,7 +1785,7 @@
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
+            "description": "One Wirefilter expression. Supports named lists (ip.src in $office). Conditions and action settings must be unique. Available fields and functions are listed in x-rule-language.",
             "minLength": 1
           },
           "Action": {
@@ -1504,6 +1848,20 @@
             "minimum": 1,
             "maximum": 86400,
             "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          },
+          "ResponseCodes": {
+            "type": "string",
+            "description": "Rate only. Count completed responses with any selected status. Comma separated, unique.",
+            "pattern": "^([2-5][0-9]{2}(,[2-5][0-9]{2})*)?$",
+            "maxLength": 2047
+          },
+          "ResponseHeader": {
+            "type": "string",
+            "description": "Rate only. Require this response header, combined with response codes using AND."
+          },
+          "ResponseValue": {
+            "type": "string",
+            "description": "Exact value for ResponseHeader. Empty means any present value."
           }
         },
         "additionalProperties": false
@@ -1522,7 +1880,7 @@
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
+            "description": "One Wirefilter expression. Supports named lists (ip.src in $office). Conditions and action settings must be unique. Available fields and functions are listed in x-rule-language.",
             "minLength": 1
           },
           "Action": {
@@ -1585,6 +1943,20 @@
             "minimum": 1,
             "maximum": 86400,
             "description": "Maximum exponential penalty in seconds. Use Duration for a fixed penalty."
+          },
+          "ResponseCodes": {
+            "type": "string",
+            "description": "Rate only. Count completed responses with any selected status. Comma separated, unique.",
+            "pattern": "^([2-5][0-9]{2}(,[2-5][0-9]{2})*)?$",
+            "maxLength": 2047
+          },
+          "ResponseHeader": {
+            "type": "string",
+            "description": "Rate only. Require this response header, combined with response codes using AND."
+          },
+          "ResponseValue": {
+            "type": "string",
+            "description": "Exact value for ResponseHeader. Empty means any present value."
           }
         },
         "additionalProperties": false,
@@ -2056,6 +2428,20 @@
             "minimum": 0,
             "maximum": 3600,
             "default": 0
+          },
+          "Body": {
+            "type": "string",
+            "description": "UTF-8 request body, up to 131073 bytes. Set Content-Type in Headers."
+          },
+          "ResponseHeaders": {
+            "type": "string",
+            "description": "Synthetic response headers, one per line."
+          },
+          "ResponseStatus": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 599,
+            "default": 200
           }
         },
         "additionalProperties": false,
@@ -2136,6 +2522,41 @@
           "Status",
           "Retry"
         ]
+      },
+      "RuleList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "Name",
+          "Type",
+          "Values"
+        ],
+        "properties": {
+          "Name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "Type": {
+            "type": "string",
+            "enum": [
+              "ip",
+              "hostname",
+              "country",
+              "asn",
+              "string"
+            ]
+          },
+          "Values": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 10000
+          }
+        }
       }
     },
     "responses": {
@@ -2250,5 +2671,96 @@
         }
       }
     }
+  },
+  "x-rule-language": {
+    "fields": [
+      "http.request.method",
+      "http.request.uri.path",
+      "http.request.uri.query",
+      "http.request.uri",
+      "http.host",
+      "http.user_agent",
+      "http.referer",
+      "http.cookie",
+      "http.request.scheme",
+      "http.request.full_uri",
+      "http.request.version",
+      "ip.src",
+      "ssl",
+      "http.request.headers",
+      "http.request.uri.args",
+      "raw.http.request.uri.path",
+      "raw.http.request.uri.query",
+      "raw.http.request.uri",
+      "http.request.cookies",
+      "http.request.uri.path.extension",
+      "raw.http.request.uri.path.extension",
+      "raw.http.request.full_uri",
+      "http.request.accepted_languages",
+      "http.request.headers.names",
+      "http.request.headers.values",
+      "http.request.uri.args.names",
+      "http.request.uri.args.values",
+      "http.request.body.mime",
+      "http.request.body.size",
+      "http.request.body.raw",
+      "http.request.body.truncated",
+      "http.request.body.form",
+      "http.request.body.multipart.filenames",
+      "http.request.body.multipart.content_types",
+      "http.request.body.form.names",
+      "http.request.body.form.values",
+      "ip.src.country",
+      "ip.src.continent",
+      "ip.src.asnum",
+      "ip.src.city",
+      "ip.src.region",
+      "ip.src.is_in_european_union",
+      "http.request.timestamp.sec",
+      "http.request.timestamp.msec",
+      "waf.utc.hour",
+      "waf.utc.weekday",
+      "waf.utc.minute",
+      "cf.tls_version",
+      "cf.tls_cipher",
+      "cf.tls_client_auth.cert_presented",
+      "cf.tls_client_auth.cert_verified",
+      "cf.tls_client_auth.cert_subject_dn",
+      "cf.tls_client_auth.cert_issuer_dn",
+      "cf.tls_client_auth.cert_serial",
+      "cf.tls_client_auth.cert_fingerprint_sha256",
+      "raw.http.request.uri.args",
+      "http.request.body.multipart",
+      "http.request.body.multipart.names",
+      "http.request.body.multipart.values",
+      "waf.utc.date",
+      "waf.utc.time",
+      "waf.geo.found"
+    ],
+    "functions": [
+      "lower",
+      "upper",
+      "len",
+      "starts_with",
+      "ends_with",
+      "any",
+      "all",
+      "has_key",
+      "has_value",
+      "trim",
+      "url_decode",
+      "decode_base64",
+      "lookup_json_string",
+      "lookup_json_integer",
+      "substring",
+      "split",
+      "concat",
+      "coalesce",
+      "cidr",
+      "cidr6"
+    ],
+    "bodyPrefixBytes": 131072,
+    "geoSource": "WAF_GEO_FILE",
+    "timezone": "UTC"
   }
 }

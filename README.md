@@ -71,6 +71,8 @@ The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the
 
 ### Conditions and actions
 
+See [filters, lists and scheduling](docs/filters.md) for visual builder recipes, GeoIP configuration, JSON and form rules, TLS client certificates and limits based on upstream responses.
+
 Choose **Add rule**, give it a name, add conditions or groups, then pick an action. Use **Expression** for more complex nesting. Drag a rule to change its priority or use **Up** and **Down**. **Duplicate** starts disabled. The list supports name and expression search and filtering by action or enabled state.
 
 **Rule safeguards**
@@ -140,6 +142,7 @@ waf_request -X DELETE "$api/rules/$id"
 
 | Resource under `/api/v1` | Operations |
 | --- | --- |
+| `/lists`, `/lists/{name}` | GET collections or items, POST to create, PUT to replace, DELETE when unused |
 | `/rules` | GET in evaluation order, POST to create |
 | `/rules/{id}` | GET, PUT to replace, PATCH to edit or reorder, DELETE |
 | `/policy`, `/policy/validate` | GET or PUT the full `Source` text, POST to validate a draft |
@@ -440,7 +443,7 @@ This implements a subset of the [Rules language](https://developers.cloudflare.c
 - Under `http.request.` the fields are `method`, `scheme`, `version`, `full_uri`, `uri`, `uri.path`, `uri.query`, `uri.args`, `headers` and `cookies`. The URI, path and query also have `raw.` variants.
 - Functions include ASCII `lower` and `upper`, byte `len`, `starts_with`, `ends_with`, `any` and `all`.
 - Header keys are lowercase. Cookie names are case-sensitive and repeated values are preserved. In the debugger enter a `Cookie: App.Mode=preview` header. The builder supports AND, OR and NOT. Use Add group for grouped conditions and Expression mode for deeper nesting. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
-- No body inspection, Cloudflare scores, Cloudflare managed lists or managed rule packs, challenge actions or response phases.
+- Custom rules can inspect up to 128 KiB of a request body. Response conditions count completed upstream responses for rate limiting. Cloudflare scores, managed lists, managed rule packs and challenges are unavailable. [Filter reference and limits](docs/filters.md).
 
 ## Browser checks
 
@@ -463,7 +466,7 @@ node tests/storefront.cjs --soak
 
 Both benchmark modes warm each path and rotate the order of three 5,000-request rounds with 12 concurrent clients. Latencies are in milliseconds. The soak mode extends the reload test from 3 to 30 batches, each with 2,000 catalog requests, 40 policy updates and 40 debugger calls. Watch resident memory (VmRSS in KiB), threads and file descriptors across batches and after idle. Short runs can reveal growth trends but cannot rule out slow leaks.
 
-For in-process matching and debugger measurements, run the Go benchmarks in Docker.
+For in-process matching and debugger measurements, run the Go benchmarks in Docker. `BenchmarkFilters` isolates the extended fields. `BenchmarkResponseRate` measures decision and counter work with logging disabled. `TestDormantFilters` checks that disabled geo and body rules leave the request stream untouched and load no dataset.
 
 ```sh
 docker build --target benchmark --no-cache-filter benchmark --progress=plain .

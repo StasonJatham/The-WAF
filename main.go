@@ -3,7 +3,7 @@ package main
 /*
 #cgo LDFLAGS: -lwaf -ldl -lm -lpthread
 #include <stdint.h>
-void *waf_new(void*, size_t, uint64_t*, char*);
+void *waf_new(void*, size_t, void*, size_t, uint64_t*, char*);
 int waf_check(void*, void*, size_t, int);
 void waf_free(void*);
 */
@@ -49,6 +49,7 @@ type WAF struct {
 	page         []byte
 	handle       unsafe.Pointer
 	mask         uint64
+	geo          geoTable
 }
 
 func init() {
@@ -128,13 +129,26 @@ func (w *WAF) compile(data []byte) error {
 	if err := validateKeys(data); err != nil {
 		return err
 	}
+	flags := make([]byte, bytes.Count(data, []byte("\n"))+2)
+	for id, a := range w.actions {
+		if a.Disabled {
+			flags[id] = 1
+		}
+	}
 	var msg [4096]C.char
 	var mask C.uint64_t
-	w.handle = C.waf_new(unsafe.Pointer(&data[0]), C.size_t(len(data)), &mask, &msg[0])
+	w.handle = C.waf_new(unsafe.Pointer(&data[0]), C.size_t(len(data)), unsafe.Pointer(&flags[0]), C.size_t(len(flags)), &mask, &msg[0])
 	if w.handle == nil {
 		return fmt.Errorf("waf: %s", C.GoString(&msg[0]))
 	}
 	w.mask = uint64(mask)
+	if w.mask&geoMask != 0 {
+		w.geo, err = loadGeo()
+		if err != nil {
+			w.Cleanup()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -235,11 +249,14 @@ func (w *WAF) match(r *http.Request) int {
 	return w.matchIP(r, "")
 }
 func (w *WAF) matchIP(r *http.Request, ip string) int {
-	b := w.encode(r, ip)
+	b := w.encode(r, ip, time.Time{})
+	if b == nil {
+		return -1
+	}
 	defer b.release()
 	return w.nextMatch(b, 0)
 }
-func (w *WAF) encode(r *http.Request, ip string) *buffer {
+func (w *WAF) encode(r *http.Request, ip string, now time.Time) *buffer {
 	b := pool.Get().(*buffer)
 	*b = (*b)[:0]
 	scheme := "http"
@@ -247,7 +264,7 @@ func (w *WAF) encode(r *http.Request, ip string) *buffer {
 		scheme = "https"
 	}
 	var normalized, uri string
-	if w.mask&((1<<1)|(1<<3)|(1<<9)) != 0 {
+	if w.mask&((1<<1)|(1<<3)|(1<<9)|(1<<19)) != 0 {
 		normalized = normalize(r)
 		if w.mask&((1<<3)|(1<<9)) != 0 {
 			uri = normalized
@@ -256,7 +273,7 @@ func (w *WAF) encode(r *http.Request, ip string) *buffer {
 			}
 		}
 	}
-	for mask := w.mask; mask != 0; mask &= mask - 1 {
+	for mask := w.mask & ((1 << 19) - 1); mask != 0; mask &= mask - 1 {
 		switch bits.TrailingZeros64(mask) {
 		case 0:
 			b.str(r.Method)
@@ -309,15 +326,7 @@ func (w *WAF) encode(r *http.Request, ip string) *buffer {
 		case 13:
 			b.pairs(r.Header, true)
 		case 14:
-			args := make(map[string][]string)
-			for pair := range strings.SplitSeq(r.URL.RawQuery, "&") {
-				if pair == "" {
-					continue
-				}
-				key, value, _ := strings.Cut(pair, "=")
-				args[key] = append(args[key], value)
-			}
-			b.pairs(args, false)
+			b.args(r.URL.RawQuery)
 		case 15:
 			b.str(r.URL.EscapedPath())
 		case 17:
@@ -329,6 +338,10 @@ func (w *WAF) encode(r *http.Request, ip string) *buffer {
 			}
 			b.pairs(cookies, false)
 		}
+	}
+	if w.mask>>19 != 0 && w.extra(b, r, ip, now, normalized, scheme) != nil {
+		b.release()
+		return nil
 	}
 	return b
 }
@@ -352,6 +365,11 @@ func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp
 	}
 	d := w.decide(r, w.guard, now)
 	page := w.page
+	var revision string
+	guard := w.guard
+	if e != nil && len(d.watch) != 0 {
+		revision = e.revision
+	}
 	if e != nil {
 		e.mu.RUnlock()
 	}
@@ -361,7 +379,25 @@ func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp
 	}
 	switch d.status {
 	case 0:
-		return next.ServeHTTP(out, r)
+		if len(d.watch) == 0 {
+			return next.ServeHTTP(out, r)
+		}
+		recorder := caddyhttp.NewResponseRecorder(out, nil, nil)
+		err := next.ServeHTTP(recorder, r)
+		if err == nil {
+			if e != nil {
+				e.mu.RLock()
+				defer e.mu.RUnlock()
+			}
+			if guard == w.guard && (e == nil || !e.closed && revision == e.revision) {
+				status := recorder.Status()
+				if status == 0 {
+					status = 200
+				}
+				w.countResponse(d.watch, guard, r, time.Now(), status, recorder.Header())
+			}
+		}
+		return err
 	case 429:
 		http.Error(out, "Too many requests", 429)
 	case 403:

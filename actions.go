@@ -5,8 +5,10 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"fmt"
+	"golang.org/x/net/http/httpguts"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +19,12 @@ import (
 var validRuleID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
 
 type actionRule struct {
-	ID                                     string `json:",omitempty"`
-	Expr, Action                           string
-	Name, By, Exceed                       string `json:",omitempty"`
-	Disabled, Quiet, SkipManaged, SkipRate bool   `json:",omitempty"`
-	Limit, Period, Duration, Max           int    `json:",omitempty"`
+	ID                                           string `json:",omitempty"`
+	Expr, Action                                 string
+	ResponseCodes, ResponseHeader, ResponseValue string `json:",omitempty"`
+	Name, By, Exceed                             string `json:",omitempty"`
+	Disabled, Quiet, SkipManaged, SkipRate       bool   `json:",omitempty"`
+	Limit, Period, Duration, Max                 int    `json:",omitempty"`
 }
 
 func (a actionRule) validate() error {
@@ -35,7 +38,23 @@ func (a actionRule) validate() error {
 	if a.Action != "skip" && (a.SkipManaged || a.SkipRate) {
 		return fmt.Errorf("Choose Skip before selecting protections")
 	}
-	if a.Action != "rate" && (a.Limit != 0 || a.Period != 0 || a.By != "" || a.Exceed != "") {
+	if a.ResponseCodes != "" {
+		if len(a.ResponseCodes) > 2047 {
+			return fmt.Errorf("Too many status codes")
+		}
+		seen := map[string]bool{}
+		for code := range strings.SplitSeq(a.ResponseCodes, ",") {
+			n, err := strconv.Atoi(code)
+			if err != nil || len(code) != 3 || n < 200 || n > 599 || seen[code] {
+				return fmt.Errorf("Enter unique response codes from 200 to 599 separated by commas")
+			}
+			seen[code] = true
+		}
+	}
+	if a.ResponseHeader != "" && (!httpguts.ValidHeaderFieldName(a.ResponseHeader) || !httpguts.ValidHeaderFieldValue(a.ResponseValue)) || a.ResponseHeader == "" && a.ResponseValue != "" {
+		return fmt.Errorf("Enter a valid response header name and value")
+	}
+	if a.Action != "rate" && (a.ResponseCodes != "" || a.ResponseHeader != "" || a.Limit != 0 || a.Period != 0 || a.By != "" || a.Exceed != "") {
 		return fmt.Errorf("Rate settings require a rate limit")
 	}
 	if a.Action != "rate" && a.Action != "graylist" && a.Action != "blacklist" && (a.Duration != 0 || a.Max != 0) {
@@ -106,6 +125,11 @@ func conditionKey(expr string) string {
 func (w *WAF) parseActions(data []byte) ([]byte, error) {
 	lines := bytes.Split(data, []byte("\n"))
 	number := 0
+	_, lists, err := readLists(strings.Split(string(data), "\n"))
+	if err != nil {
+		return nil, err
+	}
+	budget := 4 << 20
 	ids := map[string]bool{}
 	names := map[string]int{}
 	seen := map[actionRule]int{}
@@ -132,6 +156,14 @@ func (w *WAF) parseActions(data []byte) ([]byte, error) {
 		} else {
 			a.Expr = string(raw)
 		}
+		if strings.ContainsAny(a.Expr, "$(") || strings.Contains(a.Expr, "waf.utc.") {
+			expanded, err := prepareExpression(a.Expr, lists, &budget)
+			if err != nil {
+				return nil, fmt.Errorf("waf: line %d: %w", i+1, err)
+			}
+			lines[i] = []byte(expanded)
+			a.Expr = expanded
+		}
 		if a.ID != "" {
 			if !validRuleID.MatchString(a.ID) || ids[a.ID] {
 				return nil, fmt.Errorf("waf: line %d: Invalid or duplicate rule ID", i+1)
@@ -148,6 +180,12 @@ func (w *WAF) parseActions(data []byte) ([]byte, error) {
 		// Metadata and logging preferences don't make a second enforcement rule distinct.
 		a.ID, a.Name, a.Disabled, a.Quiet = "", "", false, false
 		a.Expr = conditionKey(a.Expr)
+		if a.observes() {
+			a.ResponseHeader = strings.ToLower(a.ResponseHeader)
+			codes := strings.Split(a.ResponseCodes, ",")
+			slices.Sort(codes)
+			a.ResponseCodes = strings.Join(codes, ",")
+		}
 		if first := seen[a]; first != 0 {
 			return nil, fmt.Errorf("waf: line %d: Duplicate of rule %d. Change the condition or action settings.", i+1, first)
 		}
@@ -189,7 +227,7 @@ func (c *penalty) response(now time.Time) decision {
 	return decision{status: c.status, rule: c.rule, reason: c.reason, retry: int((c.until.Sub(now) + time.Second - 1) / time.Second)}
 }
 
-func (p *protection) enforce(a actionRule, id int, ip string, r *http.Request, now time.Time) decision {
+func (p *protection) enforce(a actionRule, id int, ip string, r *http.Request, now time.Time, response bool) decision {
 	key := ip
 	if a.Action == "rate" {
 		key += "|" + strconv.Itoa(id)
@@ -204,10 +242,20 @@ func (p *protection) enforce(a actionRule, id int, ip string, r *http.Request, n
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if a.observes() && !response {
+		if existing := p.custom.entries[key]; existing != nil {
+			c := existing.Value.(*penalty)
+			if now.Before(c.until) {
+				return c.response(now)
+			}
+		}
+		return decision{}
+	}
 	c := p.custom.get(key, ip)
 	if now.Before(c.until) {
 		return c.response(now)
 	}
+
 	if c.rule != id {
 		c.strikes = 0
 	}
@@ -223,7 +271,7 @@ func (p *protection) enforce(a actionRule, id int, ip string, r *http.Request, n
 			c.count = 0
 		}
 		c.count++
-		if c.count <= a.Limit {
+		if c.count < a.Limit || !response && c.count == a.Limit {
 			return decision{}
 		}
 		c.start = time.Time{}
@@ -238,7 +286,7 @@ func (p *protection) enforce(a actionRule, id int, ip string, r *http.Request, n
 	return c.response(now)
 }
 
-func (w *WAF) runRules(r *http.Request, p *protection, ip string, now time.Time) (d decision, skipManaged, skipRate, terminal bool) {
+func (w *WAF) runRules(r *http.Request, p *protection, ip string, now time.Time, watch *[]int) (d decision, skipManaged, skipRate, terminal bool) {
 	if p != nil && len(w.actions) > 0 {
 		p.mu.Lock()
 		if e := p.custom.entries[ip]; e != nil {
@@ -253,7 +301,12 @@ func (w *WAF) runRules(r *http.Request, p *protection, ip string, now time.Time)
 			return
 		}
 	}
-	b := w.encode(r, ip)
+	b := w.encode(r, ip, now)
+	if b == nil {
+		d = decision{status: 400, reason: "body_error"}
+		terminal = true
+		return
+	}
 	defer b.release()
 	for after := 0; ; {
 		id := w.nextMatch(b, after)
@@ -287,7 +340,10 @@ func (w *WAF) runRules(r *http.Request, p *protection, ip string, now time.Time)
 			skipManaged = skipManaged || a.SkipManaged
 			skipRate = skipRate || a.SkipRate
 		case "rate", "graylist", "blacklist":
-			result := p.enforce(a, id, ip, r, now)
+			if a.observes() {
+				*watch = append(*watch, id)
+			}
+			result := p.enforce(a, id, ip, r, now, false)
 			if result.status != 0 {
 				return result, skipManaged, skipRate, true
 			}
@@ -296,5 +352,29 @@ func (w *WAF) runRules(r *http.Request, p *protection, ip string, now time.Time)
 			p.logs.record(ip, r.Method, hit)
 		}
 		d = hit
+	}
+}
+
+func (a actionRule) observes() bool { return a.ResponseCodes != "" || a.ResponseHeader != "" }
+func (w *WAF) countResponse(ids []int, p *protection, r *http.Request, now time.Time, status int, headers http.Header) {
+	ip := p.identity(r)
+	for _, id := range ids {
+		a := w.actions[id]
+		if a.ResponseCodes != "" && !strings.Contains(","+a.ResponseCodes+",", ","+strconv.Itoa(status)+",") {
+			continue
+		}
+		if a.ResponseHeader != "" {
+			found := false
+			for _, v := range headers.Values(a.ResponseHeader) {
+				if a.ResponseValue == "" || v == a.ResponseValue {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		p.enforce(a, id, ip, r, now, true)
 	}
 }

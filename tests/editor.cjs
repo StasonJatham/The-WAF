@@ -30,7 +30,8 @@ async function status(url,expected,opts={}){
 ;(async()=>{
  const b=await chromium.launch()
  try{
- container=docker('run','-d','-e','WAF_UI_SECRET','-p','127.0.0.1::9090','-p','127.0.0.1::8080','thewaf:local')
+ container=docker('run','-d','-e','WAF_UI_SECRET','-e','WAF_GEO_FILE=/tmp/geo.csv','-p','127.0.0.1::9090','-p','127.0.0.1::8080','thewaf:local')
+ docker('exec',container,'sh','-c','echo "192.0.2.0/24,DE,EU,64501,Berlin,Berlin,true" > /tmp/geo.csv')
  await restart()
  assert.equal((await fetch(admin+'/rules')).status,401)
  const saved=await policy()
@@ -61,6 +62,108 @@ async function status(url,expected,opts={}){
   await click('#test')
   await wait('#result:has-text("'+text+'")')
  }
+ await login()
+ await click('#listsTab')
+ for(const width of [320,390,768,1280]){
+  await p.setViewportSize({width,height:900})
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'lists overflow '+width)
+ }
+ await p.fill('#listName','shops')
+ await p.selectOption('#listType','hostname')
+ await p.fill('#listEntries','shop.test\nshop.test')
+ await click('#saveList')
+ await wait('#listStatus.error')
+ await p.fill('#listEntries','shop.test')
+ await click('#saveList')
+ await wait('#listStatus:has-text("List saved")')
+ await click('#ruleTab')
+ await click('#add')
+ const condition=p.locator('#conditions .condition')
+ const pickField=v=>condition.locator('select').first().selectOption(v)
+ const pickOperator=v=>condition.locator('select').nth(1).selectOption(v)
+ await pickField('http.host')
+ await pickOperator('list')
+ await condition.locator('select').nth(2).selectOption('shops')
+ await save()
+ await test('/catalog','Allowed')
+ await click('#listsTab')
+ await p.selectOption('#listPick','shops')
+ await click('#deleteList')
+ await wait('#listStatus.error:has-text("references")')
+ await p.fill('#listEntries','example.test')
+ await click('#saveList')
+ await wait('#listStatus:has-text("List saved")')
+ await click('#ruleTab')
+ await click('#list button:nth-child(4)')
+ await test('/catalog','Rule 4 matched')
+ await click('#remove')
+ await save()
+ await click('#listsTab')
+ await p.selectOption('#listPick','shops')
+ await click('#deleteList')
+ await wait('#listStatus:has-text("List deleted")')
+ await click('#ruleTab')
+ await click('#add')
+ for(const [field,fn,param,op,value] of [
+  ['http.request.body.raw','lookup_json_integer','/order/quantity','gt','2'],
+  ['http.request.body.raw','lookup_json_string','name','eq','box'],
+  ['http.request.uri.query','recursive','','contains','ref=ok'],
+  ['http.request.uri.path','substring','0, 3','eq','/me'],
+  ['http.request.uri.path','split','/','eq','blog'],
+  ['ip.src','cidr','24','eq','192.0.2.0'],
+  ['ip.src','','','in','192.0.2.0/24, 2001:db8::/32'],
+  ['cf.tls_client_auth.cert_verified','','','is','false'],
+  ['waf.utc.hour','','','ge','9'],
+  ['ip.src.country','','','eq','DE'],
+  ['http.request.uri.path.extension','lower','','eq','png'],
+  ['http.request.accepted_languages','','','has','de'],
+  ['http.request.method','','','in','GET, POST'],
+  ['http.request.uri.path','','','starts','/demo']
+ ]){
+  await pickField('http.host')
+  await pickField(field)
+  if(fn){
+   const transform=p.locator('#conditions .transform')
+   await transform.locator('summary').click()
+   await transform.locator('select').selectOption(fn)
+   if(param)await transform.locator('input').fill(param)
+  }
+  await pickOperator(op)
+  if(op==='is')await condition.locator('select').nth(2).selectOption(value)
+  else await condition.locator('input').fill(value)
+  const expression=await p.inputValue('#expr')
+  console.log('Visual filter',expression)
+  await valid()
+  if(process.env.SCREENSHOTS&&fn==='lookup_json_integer'){
+   await p.locator('#title').locator('xpath=ancestor::section').screenshot({path:process.env.SCREENSHOTS+'/json-filter.png'})
+  }
+  await click('#manual')
+  await click('#builder')
+  assert.equal(await p.inputValue('#expr'),expression)
+  assert.equal(await condition.locator('select').first().inputValue(),field)
+ }
+ await pickField('arg')
+ await pickOperator('exists')
+ await p.locator('#conditions').getByLabel('Parameter name',{exact:true}).fill('ref')
+ await test('/catalog?ref=ok','Rule 4 matched')
+ await p.selectOption('#action','rate')
+ await click('#responseFilters summary')
+ await p.fill('#ResponseCodes','700')
+ await wait('#status.error')
+ await p.fill('#ResponseCodes','401,404')
+ await p.fill('#ResponseHeader','X-Result')
+ await p.fill('#ResponseValue','deny')
+ for(const width of [320,390,768,1280]){
+  await p.setViewportSize({width,height:900})
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'response controls overflow '+width)
+ }
+ await save()
+ await login()
+ await click('#list button:nth-child(4)')
+ assert.equal(await p.inputValue('#ResponseCodes'),'401,404')
+ await click('#remove')
+ await save()
+ console.log('List CRUD, filters, response settings and round trips PASS')
  await login()
  for(let i=1;i<=3;i++){
   await click('#list button:nth-child('+i+')')

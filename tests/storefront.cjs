@@ -181,6 +181,31 @@ async function exercise(){
  assert(events.some(e=>e.Name==='Paused accounts'&&e.Status===403))
  assert(!JSON.stringify(events).includes(canary))
  if(process.argv.includes('--bench')||process.argv.includes('--soak'))await benchmark()
+ const observed={...rules[3],Expr:'http.request.uri.path eq "/login"',Limit:2,ResponseCodes:'401,404',ResponseHeader:'X-Origin',ResponseValue:'shop'}
+ const advanced=[
+  JSON.stringify(observed),
+  'http.request.body.mime eq "application/json" and lookup_json_integer(http.request.body.raw, "quantity") gt 10',
+  'any(http.request.body.form["region"][*] eq "closed")',
+  'any(http.request.body.multipart.filenames[*] eq "sample.bin")',
+  'url_decode(http.request.uri.query, "r") eq "item=blue"',
+  'has_key(http.request.headers, "x-paused")',
+  'http.request.uri.path.extension eq "draft"'
+ ].join('\n')
+ await api('PUT','/policy',{Source:advanced})
+ await check('/catalog?item=%2562lue',403)
+ await check('/catalog',403,{headers:{'X-Paused':''}})
+ await check('/catalog.draft',403)
+ await check('/checkout',403,{...opts,body:'{"quantity":12}'})
+ await check('/checkout',403,{method:'POST',body:new URLSearchParams({region:'closed'})})
+ const multipart=new FormData()
+ multipart.set('file',new Blob(['sample']),'sample.bin')
+ await check('/checkout',403,{method:'POST',body:multipart})
+ const big='a'.repeat(160000)
+ assert.equal(JSON.parse((await check('/checkout',201,{method:'POST',body:big})).body).bytes,big.length)
+ await check('/login',401)
+ await check('/login',401)
+ await check('/login',429)
+ await check('/catalog',200)
  const appLog=spawnSync('docker',['logs',mock],{encoding:'utf8'})
  assert.equal(appLog.status,0)
  assert.equal(appLog.stderr.trim(),'','mock application logged an error')

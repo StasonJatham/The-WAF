@@ -35,6 +35,7 @@ type client struct {
 }
 
 type decision struct {
+	watch               []int
 	name                string
 	status, rule, retry int
 	reason              string
@@ -214,7 +215,8 @@ func (w *WAF) decide(r *http.Request, p *protection, now time.Time) decision {
 	if p != nil && (p.clients != nil || len(p.trusted) > 0 || len(w.actions) > 0) {
 		ip = p.identity(r)
 	}
-	d, skipManaged, skipRate, terminal := w.runRules(r, p, ip, now)
+	var watch []int
+	d, skipManaged, skipRate, terminal := w.runRules(r, p, ip, now, &watch)
 	if p == nil {
 		return d
 	}
@@ -250,6 +252,7 @@ func (w *WAF) decide(r *http.Request, p *protection, now time.Time) decision {
 		d.name = w.actions[d.rule].Name
 		p.logs.record(ip, r.Method, d)
 	}
+	d.watch = watch
 	return d
 }
 

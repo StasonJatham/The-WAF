@@ -9,3 +9,6 @@ path = "lib.rs"
 
 [dependencies]
 wirefilter = { package = "wirefilter-engine", git = "https://github.com/cloudflare/wirefilter", rev = "8273d21f28c6948f480e2eabd8a1ab29f1049907", default-features = false, features = ["regex"] }
+serde_json = "1"
+base64 = "0.22"
+percent-encoding = "2"

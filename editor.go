@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"golang.org/x/net/http/httpguts"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -54,20 +55,36 @@ func (w *WAF) startEditor(secret, source string) error {
 }
 
 type draft struct {
-	Revision         string
-	Source           string
-	Base             string
-	Method           string
-	URL              string
-	IP               string
-	Headers          string
-	Settings         *protectionSettings
-	Repeat, Interval int
+	Body, ResponseHeaders string
+	ResponseStatus        int
+	Revision              string
+	Source                string
+	Base                  string
+	Method                string
+	URL                   string
+	IP                    string
+	Headers               string
+	Settings              *protectionSettings
+	Repeat, Interval      int
 }
 
 // Construct a synthetic request only. Never contact the supplied URL.
 func (d draft) simulate(policy *WAF) (any, error) {
-	r, err := http.NewRequest(d.Method, d.URL, nil)
+	if d.ResponseStatus == 0 {
+		d.ResponseStatus = 200
+	}
+	if d.ResponseStatus < 200 || d.ResponseStatus > 599 || len(d.Body) > inspectBytes+1 {
+		return nil, fmt.Errorf("Use a response code from 200 to 599 and at most 131073 body bytes")
+	}
+	var response http.Header
+	if d.ResponseHeaders != "" {
+		response = http.Header{}
+	}
+	var body io.Reader
+	if d.Body != "" {
+		body = strings.NewReader(d.Body)
+	}
+	r, err := http.NewRequest(d.Method, d.URL, body)
 	if err != nil || r.Host == "" || r.URL.User != nil || r.URL.Fragment != "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") {
 		return 0, fmt.Errorf("enter an HTTP or HTTPS URL with a host")
 	}
@@ -79,15 +96,20 @@ func (d draft) simulate(policy *WAF) (any, error) {
 	if r.URL.Scheme == "https" {
 		r.TLS = &tls.ConnectionState{}
 	}
-	for line := range strings.SplitSeq(d.Headers, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
+	for _, item := range []struct {
+		text   string
+		target http.Header
+	}{{d.Headers, r.Header}, {d.ResponseHeaders, response}} {
+		for line := range strings.SplitSeq(item.text, "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			name, value, ok := strings.Cut(line, ":")
+			if !ok || !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) || !httpguts.ValidHeaderFieldValue(value) {
+				return 0, fmt.Errorf("use Name: value for each header")
+			}
+			item.target.Add(strings.TrimSpace(name), strings.TrimSpace(value))
 		}
-		name, value, ok := strings.Cut(line, ":")
-		if !ok || !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) || !httpguts.ValidHeaderFieldValue(value) {
-			return 0, fmt.Errorf("use Name: value for each header")
-		}
-		r.Header.Add(strings.TrimSpace(name), strings.TrimSpace(value))
 	}
 	if d.Settings != nil {
 		if d.Repeat < 1 || d.Repeat > 100 || d.Interval < 0 || d.Interval > 3600 {
@@ -102,7 +124,13 @@ func (d draft) simulate(policy *WAF) (any, error) {
 		now := time.Now()
 		for i := 0; i < d.Repeat; i++ {
 			preview.guard.trace = []string{}
+			if r.GetBody != nil {
+				r.Body, _ = r.GetBody()
+			}
 			decision := policy.decide(r, preview.guard, now)
+			if decision.status == 0 && len(decision.watch) > 0 {
+				policy.countResponse(decision.watch, preview.guard, r, now, d.ResponseStatus, response)
+			}
 			results = append(results, map[string]any{"status": decision.status, "reason": decision.reason, "retry": decision.retry, "rule": decision.rule, "trace": preview.guard.trace})
 			now = now.Add(time.Duration(d.Interval) * time.Second)
 		}
@@ -238,6 +266,7 @@ func (w *WAF) save(d draft, candidate *WAF) error {
 	}
 	w.handle, candidate.handle = candidate.handle, w.handle
 	w.mask = candidate.mask
+	w.geo = candidate.geo
 	w.actions = candidate.actions
 	if w.guard != nil {
 		w.guard.custom = actionStore{}

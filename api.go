@@ -86,7 +86,7 @@ func (w *WAF) api(out http.ResponseWriter, r *http.Request) {
 		if method(out, r, "GET") {
 			out.Write(openAPI)
 		}
-	case path == "/rules" || strings.HasPrefix(path, "/rules/") || path == "/policy" || path == "/policy/validate":
+	case path == "/lists" || strings.HasPrefix(path, "/lists/") || path == "/rules" || strings.HasPrefix(path, "/rules/") || path == "/policy" || path == "/policy/validate":
 		w.apiRules(out, r, path)
 	case path == "/settings" || path == "/settings/validate":
 		w.apiSettings(out, r, path)
@@ -202,14 +202,20 @@ func (w *WAF) apiSimulate(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Source, Method, URL, IP, Headers string
-		Repeat, Interval                 int
-		Settings                         *protectionSettings
+		Source, Method, URL, IP, Headers, Body, ResponseHeaders string
+		ResponseStatus                                          int
+		Repeat, Interval                                        int
+		Settings                                                *protectionSettings
 	}
+	in.ResponseStatus = 200
 	in.Method = "GET"
 	in.IP = "192.0.2.1"
 	in.Repeat = 1
 	if !apiBody(out, r, &in, 16<<20) {
+		return
+	}
+	if in.ResponseStatus < 200 || in.ResponseStatus > 599 {
+		apiError(out, 422, "Use a response code from 200 to 599")
 		return
 	}
 	if len(in.Source) > 4<<20 {
@@ -229,7 +235,7 @@ func (w *WAF) apiSimulate(out http.ResponseWriter, r *http.Request) {
 	if in.Settings != nil {
 		cfg = *in.Settings
 	}
-	d := draft{Method: in.Method, IP: in.IP, URL: in.URL, Headers: in.Headers, Repeat: in.Repeat, Interval: in.Interval, Settings: &cfg}
+	d := draft{Body: in.Body, ResponseStatus: in.ResponseStatus, ResponseHeaders: in.ResponseHeaders, Method: in.Method, IP: in.IP, URL: in.URL, Headers: in.Headers, Repeat: in.Repeat, Interval: in.Interval, Settings: &cfg}
 	var result any
 	var err error
 	if in.Source == "" {
@@ -305,122 +311,129 @@ func (w *WAF) apiRules(out http.ResponseWriter, r *http.Request, path string) {
 	var src string
 	var result any
 	status := 200
-	switch path {
-	case "/policy", "/policy/validate":
-		if path == "/policy/validate" {
-			if !method(out, r, "POST") {
-				return
-			}
-		} else if !method(out, r, "GET", "PUT") {
+	if path == "/lists" || strings.HasPrefix(path, "/lists/") {
+		src, result, status = editLists(out, r, path, base)
+		if status == 0 {
 			return
 		}
-		var body struct{ Source string }
-		if r.Method == "GET" {
-			body.Source = base
-			apiJSON(out, 200, body)
-			return
-		}
-		if !apiBody(out, r, &body, 16<<20) {
-			return
-		}
-		src = body.Source
-		result = body
-	default:
-		collection := path == "/rules"
-		if collection {
-			if !method(out, r, "GET", "POST") {
-				return
-			}
-		} else if !method(out, r, "GET", "PUT", "PATCH", "DELETE") {
-			return
-		}
-		lines := strings.Split(base, "\n")
-		rows := ruleRows(lines)
-		if collection && r.Method == "GET" {
-			apiJSON(out, 200, rows)
-			return
-		}
-		id := strings.TrimPrefix(path, "/rules/")
-		index := len(rows)
-		if !collection {
-			index = slices.IndexFunc(rows, func(row ruleRow) bool { return row.ID == id })
-			if index < 0 {
-				apiError(out, 404, "Rule not found")
-				return
-			}
-			if r.Method == "GET" {
-				apiJSON(out, 200, rows[index])
-				return
-			}
-		}
-		// Pin the IDs of identical legacy entries before changing occurrence order.
-		counts := map[string]int{}
-		for _, row := range rows {
-			counts[row.raw]++
-		}
-		for i, row := range rows {
-			if counts[row.raw] > 1 {
-				encoded, _ := json.Marshal(row.actionRule)
-				rows[i].raw = string(encoded)
-				lines[row.line] = string(encoded)
-			}
-		}
-		if r.Method == "DELETE" {
-			if len(rows) == 1 {
-				apiError(out, 409, "Keep at least one rule. Disable the last rule to suspend it.")
-				return
-			}
-			lines = slices.Delete(lines, rows[index].line, rows[index].line+1)
-			status = 204
-		} else {
-			var a actionRule
-			if r.Method == "PATCH" {
-				a = rows[index].actionRule
-			}
-			if !apiBody(out, r, &a, 4<<20) {
-				return
-			}
-			if a.ID != "" && (collection || a.ID != id) {
-				apiError(out, 422, "ID is assigned by the server")
-				return
-			}
-			if collection {
-				id = rand.Text()
-				status = 201
-			}
-			a.ID = id
-			if err := a.validate(); err != nil {
-				apiError(out, 422, err.Error())
-				return
-			}
-			pos := index
-			if raw := r.URL.Query().Get("position"); raw != "" {
-				n, err := strconv.Atoi(raw)
-				if err != nil || n < 1 || n > len(rows)+1 || (!collection && n > len(rows)) {
-					apiError(out, 422, "Invalid one-based position")
+	} else {
+		switch path {
+		case "/policy", "/policy/validate":
+			if path == "/policy/validate" {
+				if !method(out, r, "POST") {
 					return
 				}
-				pos = n - 1
+			} else if !method(out, r, "GET", "PUT") {
+				return
 			}
-			encoded, _ := json.Marshal(a)
+			var body struct{ Source string }
+			if r.Method == "GET" {
+				body.Source = base
+				apiJSON(out, 200, body)
+				return
+			}
+			if !apiBody(out, r, &body, 16<<20) {
+				return
+			}
+			src = body.Source
+			result = body
+		default:
+			collection := path == "/rules"
 			if collection {
-				line := rows[len(rows)-1].line + 1
-				lines = slices.Insert(lines, line, "")
-				rows = append(rows, ruleRow{line: line})
-			}
-			// Move rule contents while leaving comment and blank lines in place.
-			for i := index; i != pos; {
-				step := 1
-				if i > pos {
-					step = -1
+				if !method(out, r, "GET", "POST") {
+					return
 				}
-				lines[rows[i].line] = rows[i+step].raw
-				i += step
+			} else if !method(out, r, "GET", "PUT", "PATCH", "DELETE") {
+				return
 			}
-			lines[rows[pos].line] = string(encoded)
-			result = a
+			lines := strings.Split(base, "\n")
+			rows := ruleRows(lines)
+			if collection && r.Method == "GET" {
+				apiJSON(out, 200, rows)
+				return
+			}
+			id := strings.TrimPrefix(path, "/rules/")
+			index := len(rows)
+			if !collection {
+				index = slices.IndexFunc(rows, func(row ruleRow) bool { return row.ID == id })
+				if index < 0 {
+					apiError(out, 404, "Rule not found")
+					return
+				}
+				if r.Method == "GET" {
+					apiJSON(out, 200, rows[index])
+					return
+				}
+			}
+			// Pin the IDs of identical legacy entries before changing occurrence order.
+			counts := map[string]int{}
+			for _, row := range rows {
+				counts[row.raw]++
+			}
+			for i, row := range rows {
+				if counts[row.raw] > 1 {
+					encoded, _ := json.Marshal(row.actionRule)
+					rows[i].raw = string(encoded)
+					lines[row.line] = string(encoded)
+				}
+			}
+			if r.Method == "DELETE" {
+				if len(rows) == 1 {
+					apiError(out, 409, "Keep at least one rule. Disable the last rule to suspend it.")
+					return
+				}
+				lines = slices.Delete(lines, rows[index].line, rows[index].line+1)
+				status = 204
+			} else {
+				var a actionRule
+				if r.Method == "PATCH" {
+					a = rows[index].actionRule
+				}
+				if !apiBody(out, r, &a, 4<<20) {
+					return
+				}
+				if a.ID != "" && (collection || a.ID != id) {
+					apiError(out, 422, "ID is assigned by the server")
+					return
+				}
+				if collection {
+					id = rand.Text()
+					status = 201
+				}
+				a.ID = id
+				if err := a.validate(); err != nil {
+					apiError(out, 422, err.Error())
+					return
+				}
+				pos := index
+				if raw := r.URL.Query().Get("position"); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 1 || n > len(rows)+1 || (!collection && n > len(rows)) {
+						apiError(out, 422, "Invalid one-based position")
+						return
+					}
+					pos = n - 1
+				}
+				encoded, _ := json.Marshal(a)
+				if collection {
+					line := rows[len(rows)-1].line + 1
+					lines = slices.Insert(lines, line, "")
+					rows = append(rows, ruleRow{line: line})
+				}
+				// Move rule contents while leaving comment and blank lines in place.
+				for i := index; i != pos; {
+					step := 1
+					if i > pos {
+						step = -1
+					}
+					lines[rows[i].line] = rows[i+step].raw
+					i += step
+				}
+				lines[rows[pos].line] = string(encoded)
+				result = a
+			}
+			src = strings.Join(lines, "\n")
 		}
-		src = strings.Join(lines, "\n")
 	}
 	if len(src) > 4<<20 {
 		apiError(out, 413, "Policy exceeds 4 MiB")
@@ -446,7 +459,9 @@ func (w *WAF) apiRules(out http.ResponseWriter, r *http.Request, path string) {
 		out.WriteHeader(status)
 		return
 	}
-	if status == 201 {
+	if status == 201 && path == "/lists" {
+		out.Header().Set("Location", apiRoot+"/lists/"+result.(ruleList).Name)
+	} else if status == 201 {
 		out.Header().Set("Location", apiRoot+"/rules/"+result.(actionRule).ID)
 	}
 	apiJSON(out, status, result)

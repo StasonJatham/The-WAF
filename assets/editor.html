@@ -226,6 +226,10 @@ details label{margin-top:10px}
 #groupButtons button{color:var(--green);padding:6px 10px;font-size:13px}
 @container(max-width:340px){#groupButtons button{padding-inline:6px}}
 @media(max-width:740px){.eventRow{grid-template-columns:1fr 1fr;padding:12px}.group{padding:6px}#workspace button{font-size:13px;padding:6px}#filterRow{padding:0 12px 12px}}
+.transform{margin:8px 0}
+.transform summary{font-size:13px}
+.transform[open]{background:#f3f7f5;padding:12px;border-radius:8px}
+@media(max-width:1100px){.condition select{padding-inline:6px}}
 </style>
 <nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><a href="/docs" target="_blank" rel="noopener" style="color:var(--green);font-size:14px">API</a><button hidden id="logout" class="link">Sign out</button></div></nav>
 <main class="wrap">
@@ -237,7 +241,12 @@ details label{margin-top:10px}
 <button class="primary">Open editor</button>
 </form>
 <div id="app" hidden>
-<div class="tabs" id="workspace"><button id="ruleTab" aria-pressed="true">Rules</button><button id="protectTab" aria-pressed="false">Managed rules</button><button id="eventsTab" aria-pressed="false">Events</button><button id="clientsTab" aria-pressed="false">Clients</button><button id="settingsTab" aria-pressed="false">Settings</button></div>
+<div class="tabs" id="workspace"><button id="ruleTab" aria-pressed="true">Rules</button><button id="listsTab" aria-pressed="false">Lists</button><button id="protectTab" aria-pressed="false">Managed rules</button><button id="eventsTab" aria-pressed="false">Events</button><button id="clientsTab" aria-pressed="false">Clients</button><button id="settingsTab" aria-pressed="false">Settings</button></div>
+<div hidden id="listPanel"><div class="head"><h1>Reusable lists</h1><p>Changes apply immediately to all rules using this list and reset custom counters.</p></div>
+<section class="panel"><div class="pairs"><label>List<select id="listPick"></select></label><label>Name<input id="listName" placeholder="office_networks" maxlength="64"></label><label>Type<select id="listType"><option value="ip">IP or CIDR</option><option value="hostname">Hostname</option><option value="country">Country code</option><option value="asn">ASN</option><option value="string">Text</option></select></label></div>
+<label>Entries · one per line<textarea id="listEntries" rows="9" spellcheck="false"></textarea></label>
+<div class="actions"><button id="saveList" class="primary">Create list</button><button id="deleteList" class="link danger">Delete list</button></div>
+<p id="listStatus" role="status"></p></section></div>
 <div hidden id="activity">
 <div class="head row"><h1 id="activityTitle"></h1><span class="spacer"></span><button id="refreshActivity">Refresh</button></div>
 <p id="activityHint"></p>
@@ -324,6 +333,9 @@ details label{margin-top:10px}
 <label>Identify by<select id="identify"><option value="ip">Client IP</option><option value="host">IP + host</option><option value="path">IP + path</option></select></label>
 <label>When exceeded<select id="exceed"><option value="429">Limit · 429</option><option value="403">Block · 403</option></select></label>
 </div>
+<details id="responseFilters"><summary>Count selected responses</summary>
+<p>Leave blank to count requests. A code and a header must both match when specified.</p>
+<div class="pairs"><label>HTTP codes<input id="ResponseCodes" placeholder="401,404"></label><label>Response header<input id="ResponseHeader" placeholder="X-Result"></label><label>Exact value (optional)<input id="ResponseValue" placeholder="denied"></label></div></details>
 <div class="pairs" id="penalty">
 <label>Block for (seconds)<input id="duration" inputmode="numeric"></label>
 <label class="tick"><input type="checkbox" id="escalate">Double repeat penalties</label>
@@ -351,6 +363,10 @@ details label{margin-top:10px}
 <label>Client IP<input id="ip" value="192.0.2.1"></label>
 <label>Headers · one per line<textarea id="headers" rows="2" placeholder="Cookie: theme=dark&#10;X-Waf-Test: block" spellcheck="false"></textarea></label>
 </details>
+<details><summary>Body and simulated response</summary>
+<label>Request body<textarea id="debugBody" rows="3"></textarea></label>
+<label>Response code<input id="debugCode" type="number" min="200" max="599" value="200"></label>
+<label>Response headers<textarea id="debugHeaders" rows="2"></textarea></label></details>
 <details id="simulation"><summary>Repeat requests</summary><div class="pairs">
 <label>Requests (1–100)<input id="repeat" value="1" type="number" min="1" max="100"></label>
 <label>Seconds apart (0–3600)<input id="interval" type="number" min="0" max="3600" value="0"></label>
@@ -372,6 +388,175 @@ const fields={
  'http.request.scheme':'Scheme','http.request.version':'HTTP version','ip.src':'Client IP','header':'Header'
 }
 const operators={eq:'equals',ne:'does not equal',contains:'contains',matches:'matches regex',wildcard:'wildcard','strict wildcard':'strict wildcard'}
+Object.assign(fields,{'raw.http.request.uri':'Raw URI','raw.http.request.uri.path':'Raw path','raw.http.request.uri.query':'Raw query',ssl:'HTTPS',arg:'Parameter',...{"http.request.uri.path.extension":"File extension",
+ "raw.http.request.uri.path.extension":"Raw extension",
+ "raw.http.request.full_uri":"Raw full URL",
+ "http.request.accepted_languages":"Language",
+ "http.request.headers.names":"Header keys",
+ "http.request.headers.values":"Header value",
+ "http.request.uri.args.names":"Parameter name",
+ "http.request.uri.args.values":"Parameter value",
+ "http.request.body.mime":"Content type",
+ "http.request.body.size":"Body bytes",
+ "http.request.body.raw":"Request body",
+ "http.request.body.truncated":"Body truncated",
+ "http.request.body.form":"Form field",
+ "http.request.body.multipart.filenames":"File name",
+ "http.request.body.multipart.content_types":"Part MIME type",
+ "http.request.body.form.names":"Form key",
+ "http.request.body.form.values":"Form value",
+ "ip.src.country":"Country",
+ "ip.src.continent":"Continent",
+ "ip.src.asnum":"ASN",
+ "ip.src.city":"City",
+ "ip.src.region":"Region",
+ "ip.src.is_in_european_union":"EU member",
+ "http.request.timestamp.sec":"Unix seconds",
+ "http.request.timestamp.msec":"Unix ms",
+ "waf.utc.hour":"Hour (UTC)",
+ "waf.utc.weekday":"Day (UTC)",
+ "waf.utc.minute":"Minute (UTC)",
+ "cf.tls_version":"TLS version",
+ "cf.tls_cipher":"TLS cipher",
+ "cf.tls_client_auth.cert_presented":"Client cert",
+ "cf.tls_client_auth.cert_verified":"Verified cert",
+ "cf.tls_client_auth.cert_subject_dn":"Cert subject",
+ "cf.tls_client_auth.cert_issuer_dn":"Cert issuer",
+ "cf.tls_client_auth.cert_serial":"Cert serial",
+ "cf.tls_client_auth.cert_fingerprint_sha256":"Cert SHA-256",
+ "raw.http.request.uri.args":"Raw parameter",
+ "http.request.body.multipart":"Multipart field",
+ "http.request.body.multipart.names":"Part name",
+ "http.request.body.multipart.values":"Part value",
+ "waf.utc.date":"Date (UTC)",
+ "waf.utc.time":"Time (UTC)",
+ "waf.geo.found":"GeoIP known"}})
+const fieldTypes={"http.request.accepted_languages":"array",
+ "http.request.headers.names":"array",
+ "http.request.headers.values":"array",
+ "http.request.uri.args.names":"array",
+ "http.request.uri.args.values":"array",
+ "http.request.body.size":"int",
+ "http.request.body.truncated":"bool",
+ "http.request.body.form":"map",
+ "http.request.body.multipart.filenames":"array",
+ "http.request.body.multipart.content_types":"array",
+ "http.request.body.form.names":"array",
+ "http.request.body.form.values":"array",
+ "ip.src.asnum":"int",
+ "ip.src.is_in_european_union":"bool",
+ "http.request.timestamp.sec":"int",
+ "http.request.timestamp.msec":"int",
+ "waf.utc.hour":"int",
+ "waf.utc.weekday":"int",
+ "waf.utc.minute":"int",
+ "cf.tls_client_auth.cert_presented":"bool",
+ "cf.tls_client_auth.cert_verified":"bool",
+ "raw.http.request.uri.args":"map",
+ "http.request.body.multipart":"map",
+ "http.request.body.multipart.names":"array",
+ "http.request.body.multipart.values":"array",
+ "waf.geo.found":"bool"}
+Object.assign(fieldTypes,{ssl:'bool','ip.src':'ip',arg:'map',header:'map',cookie:'map'})
+const maps={header:'http.request.headers',cookie:'http.request.cookies',arg:'http.request.uri.args'}
+const types=fieldTypes
+const numbers={eq:'equals',ne:'does not equal',gt:'greater than',ge:'at least',lt:'less than',le:'at most'}
+const transforms={'':'Original',lower:'Lowercase',upper:'Uppercase',len:'Byte length',trim:'Trim spaces',url_decode:'URL decode',recursive:'Decode 4 times',decode_base64:'Base64 decode',substring:'Substring',split:'Split',concat:'Append',coalesce:'Fallback',lookup_json_string:'JSON text',lookup_json_integer:'JSON integer'}
+const paramLabels={substring:'Start, end (bytes)',split:'Separator',concat:'Append text',coalesce:'Fallback value',lookup_json_string:'JSON key or /path',lookup_json_integer:'JSON key or /path',cidr:'Prefix (0–32)',cidr6:'Prefix (0–128)'}
+function valueType(p){
+ if(['len','lookup_json_integer'].includes(p.fn))return 'int'
+ if(p.fn==='split')return 'array'
+ return types[p.field]||'string'
+}
+function ops(p,scope){
+ const t=valueType(p)
+ if(t==='bool')return {is:'is'}
+ const options=t==='ip'?{eq:'equals',ne:'does not equal'}:t==='int'?{...numbers}:{...operators,starts:'starts with',ends:'ends with'}
+ if(t==='map'&&!p.fn)options.exists='exists'
+ if(t==='array'&&!p.fn)options.has='has value'
+ if(!p.fn||!['split'].includes(p.fn)){
+  options.in='is in set'
+  if(!scope)options.list='is in list'
+ }
+ return options
+}
+function atom(p){
+ const type=types[p.field],key=maps[p.field]||p.field
+ const name=p.field==='header'?p.name?.trim().toLowerCase():p.name?.trim()
+ const q=JSON.stringify
+ let left=key,multi=type==='array'||type==='map'
+ if(type==='map'){
+  if(!name)return 'missing_key'
+  if(p.op==='exists')return 'has_key('+key+', '+q(name)+')'
+  left+='['+q(name)+']'
+ }
+ if(p.op==='has')return 'has_value('+left+', '+q(p.value)+')'
+ if(multi&&p.fn==='coalesce'){left+='[0]';multi=false}
+ if(multi)left+='[*]'
+ if(p.fn){
+  const param=p.param||''
+  let extra=''
+  if(p.fn==='substring'||p.fn==='cidr'||p.fn==='cidr6'){
+   if(p.fn==='substring'?!/^-?\d+(,\s*-?\d+)?$/.test(param):!/^\d+$/.test(param)||+param>(p.fn==='cidr'?32:128))return 'invalid_range'
+   extra=', '+param.replace(/,\s*/,', ')
+  }else if(paramLabels[p.fn]){
+   if(!param&&p.fn!=='coalesce')return 'missing_argument'
+   extra=', '+q(param)
+  }
+  left=p.fn==='recursive'?'url_decode('+left+', "r")':p.fn+'('+left+extra+')'
+  if(multi||p.fn==='split'){multi=true;left+='[*]'}
+ }
+ const t=valueType(p)
+ if(t==='bool')return p.value==='false'?'not '+left:left
+ const literal=v=>t==='ip'?(/^[a-fA-F0-9:./]+$/.test(v)?v:'invalid_ip'):t==='int'?(/^-?\d+$/.test(v)?v:'invalid_number'):q(v)
+ let value=literal(p.value)
+ if(p.op==='matches'&&!p.value.includes('"'))value='r"'+p.value+'"'
+ if(p.op==='in')value='{'+p.value.split(',').map(x=>x.trim()).map(x=>x?literal(x):'missing_value').join(' ')+'}'
+ if(p.op==='list')value='$'+(p.value||'')
+ let result=left+' '+(p.op==='list'?'in':p.op)+' '+value
+ if(p.op==='starts'||p.op==='ends')result=p.op+'_with('+left+', '+value+')'
+ return multi?'any('+result+')':result
+}
+// Accept only expressions the controls can reproduce exactly.
+function parseAtom(text){
+ const p={neg:text.startsWith('not ')}
+ let s=p.neg?text.slice(4):text
+ const unwrap=name=>s.startsWith(name+'(')&&s.endsWith(')')
+ const read=v=>v.startsWith('"')?JSON.parse(v):v.startsWith('r"')?v.slice(2,-1):v
+ const quoted=/"(?:[^"\\]|\\.)*"|[^,\s]+/g
+ try{
+  if(unwrap('any'))s=s.slice(4,-1)
+  if(unwrap('has_key')||unwrap('has_value')||unwrap('starts_with')||unwrap('ends_with')){
+   const m=/^(\w+)\((.+), ("(?:[^"\\]|\\.)*")\)$/.exec(s)
+   if(!m)return null
+   p.op=({has_key:'exists',has_value:'has',starts_with:'starts',ends_with:'ends'})[m[1]]
+   s=m[2];p.value=read(m[3])
+   if(p.op==='exists'){p.name=p.value;p.value=''}
+  }else if(types[s]==='bool'){
+   p.op='is';p.value=p.neg?'false':'true';p.neg=false
+  }else{
+   const m=/^(.+?) (eq|ne|contains|matches|strict wildcard|wildcard|gt|ge|lt|le|in) (r?"(?:[^"\\]|\\.)*"|\{.*\}|[\w$.:/-]+)$/.exec(s)
+   if(!m)return null
+   s=m[1];p.op=m[2];p.value=read(m[3])
+   if(p.op==='in'){
+    if(m[3].startsWith('$')){p.op='list';p.value=m[3].slice(1)}
+    else p.value=m[3].slice(1,-1).match(quoted).map(read).join(', ')
+   }
+  }
+  const fn=/^(\w+)\(([\w.]+(?:\["(?:[^"\\]|\\.)*"\]\[(?:\*|0)\]|\[(?:\*|0)\])?)(?:, (.*))?\)(?:\[(?:\*|0)\])?$/.exec(s)
+  if(fn){
+   p.fn=fn[1];s=fn[2];p.param=read(fn[3]||'')
+   if(p.fn==='url_decode'&&p.param==='r')p.fn='recursive'
+   if(!Object.hasOwn(transforms,p.fn)&&!['cidr','cidr6'].includes(p.fn))return null
+  }
+  const field=/^([\w.]+)(?:\[("(?:[^"\\]|\\.)*")\])?(?:\[(?:\*|0)\])?$/.exec(s)
+  if(!field)return null
+  p.field=Object.keys(maps).find(k=>maps[k]===field[1])||field[1]
+  if(field[2])p.name=read(field[2])
+  if(!Object.hasOwn(fields,p.field)||!Object.hasOwn(ops(p,false),p.op))return null
+  return (p.neg?'not ':'')+atom(p)===text?p:null
+ }catch{return null}
+}
 let key='',base='',lines=[],indices=[],current=0,version=0,timer,parts=[],running=false,debugID=0
 const pageSize=30
 let offset=0,checked=true
@@ -448,6 +633,7 @@ function readAction(){
  if(!ui.record.checked)a.Quiet=true
  const number=el=>/^\d+$/.test(el.value.trim())?Number(el.value):0
  if(a.Action==='skip'){a.SkipManaged=ui.skipManaged.checked;a.SkipRate=ui.skipRate.checked}
+ if(a.Action==='rate')for(const k of ['ResponseCodes','ResponseHeader','ResponseValue'])if(ui[k].value)a[k]=ui[k].value
  if(a.Action==='rate')Object.assign(a,{Limit:number(ui.quotaCount),Period:number(ui.period),By:ui.identify.value,Exceed:ui.exceed.value})
  if(!ui.penalty.hidden){
   a.Duration=number(ui.duration)
@@ -464,12 +650,14 @@ function actionFields(){
  ui.record.disabled=action==='log'
  if(ui.record.disabled)ui.record.checked=true
  ui.actionHelp.textContent=actionHelp[action]
+ ui.responseFilters.hidden=action!=='rate'
  if(action==='rate'){
   const {Limit,Period,Duration,By,Exceed,Max}=readAction()
   if(Limit&&Period&&Duration){
    const key={ip:'IP',host:'IP and host',path:'IP and path'}[By]
    const seconds=n=>n+(n===1?' second':' seconds')
    ui.actionHelp.textContent='After '+Limit+(Limit===1?' request':' requests')+' per '+seconds(Period)+' for each '+key+', return '+Exceed+' for '+seconds(Duration)+'.'
+   if(ui.ResponseCodes.value||ui.ResponseHeader.value)ui.actionHelp.textContent='Count only matching responses. After '+Limit+' per '+seconds(Period)+' for each '+key+', return '+Exceed+' on subsequent requests for '+seconds(Duration)+'.'
    if(Max>Duration)ui.actionHelp.textContent+=' Repeat penalties double up to '+seconds(Max)+'.'
   }
  }
@@ -481,6 +669,8 @@ function selectAction(a){
  ui.record.checked=!a.Quiet
  ui.skipManaged.checked=!!a.SkipManaged
  ui.skipRate.checked=!!a.SkipRate
+ for(const k of ['ResponseCodes','ResponseHeader','ResponseValue'])ui[k].value=a[k]||''
+ ui.responseFilters.open=!!(a.ResponseCodes||a.ResponseHeader)
  ui.quotaCount.value=a.Limit??10
  ui.period.value=a.Period??60
  ui.identify.value=a.By||'ip'
@@ -597,6 +787,8 @@ function reveal(){
  show()
 }
 function parse(text){
+ const one=parseAtom(text)
+ if(one)return [one]
  // Only offer the builder for expressions we can round-trip without losing grouping.
  let s=text.trim()
  if(s.startsWith('(')&&s.endsWith(')'))s=s.slice(1,-1).trim()
@@ -629,14 +821,27 @@ function parse(text){
 function control(row,label,opts,value,change){
  const wrap=document.createElement('label'),el=document.createElement(opts?'select':'input')
  wrap.textContent=label
- if(opts)for(const [v,name] of Object.entries(opts))el.add(new Option(name,v))
+ if(opts===fields){
+  const groups=new Map()
+  for(const [v,name] of Object.entries(fields)){
+   const category=v.startsWith('http.request.body.')?'Body and uploads':v.startsWith('ip.')||v==='waf.geo.found'?'Network and location':v.startsWith('cf.')||v==='ssl'?'TLS and certificates':v.startsWith('waf.utc.')||v.includes('.timestamp.')?'Time and schedule':v.startsWith('raw.')?'Raw URL':v.includes('.headers')||['cookie','header','http.cookie','http.user_agent','http.referer','http.request.accepted_languages'].includes(v)?'Headers and cookies':'Request and URL'
+   if(!groups.has(category)){
+    const group=document.createElement('optgroup')
+    group.label=category
+    groups.set(category,group)
+    el.append(group)
+   }
+   groups.get(category).append(new Option(name,v))
+  }
+ }else if(opts)for(const [v,name] of Object.entries(opts))el.add(new Option(name,v))
  el.value=value
  el.oninput=()=>change(el.value)
  wrap.append(el)
  row.append(wrap)
  return el
 }
-function parseGroups(text){
+function parseGroups(text,level=0){
+ if(level>8)return null
  const direct=parse(text)
  if(direct)return direct
  // Split only top-level joins outside quoted values. Reject unsupported forms.
@@ -655,7 +860,7 @@ function parseGroups(text){
   const token=text.slice(start,i)
   const neg=token.startsWith('not (')
   const sub=neg?token.slice(4):token
-  const parsed=parse(sub)
+  const parsed=parse(sub)||(sub.startsWith('(')&&sub.endsWith(')')?parseGroups(sub.slice(1,-1),level+1):null)
   if(!parsed)return null
   if(sub.startsWith('('))rows.push({join,neg,children:parsed})
   else if(parsed.length===1)rows.push({...parsed[0],join})
@@ -689,7 +894,7 @@ function draw(container,parts,compose,scope){
   neg.checked=!!part.neg
   neg.onchange=()=>{part.neg=neg.checked;compose()}
   invert.append(neg,part.children?'Invert group (NOT)':'Invert match (NOT)')
-  logic.append(invert)
+  if(types[part.field]!=='bool')logic.append(invert)
   if(part.children){
    const group=document.createElement('div')
    group.className='group'
@@ -710,31 +915,62 @@ function draw(container,parts,compose,scope){
   const row=document.createElement('div')
   row.className='condition'
   container.append(row)
+  const refresh=()=>{build();compose()}
+  const reset=()=>{
+   part.op=types[part.field]==='bool'?'is':'eq'
+   part.value=part.op==='is'?'true':''
+   refresh()
+  }
   control(row,'Field',fields,part.field,v=>{
-   part.field=v;part.op='eq';part.value='';part.name=''
-   build();compose()
+   part.field=v;part.name='';part.fn='';part.param=''
+   reset()
   })
-  control(row,'Operator',part.field==='ip.src'?{eq:'equals',ne:'does not equal'}:operators,part.op,v=>{part.op=v;compose()})
-  const value=control(row,'Value',null,part.value,v=>{part.value=v;compose()})
-  value.placeholder=({'ip.src':'192.0.2.1','http.request.method':'POST','http.host':'example.com','http.request.uri.path':'/login','http.request.scheme':'https'})[part.field]||'Enter a value'
+  control(row,'Operator',ops(part,scope),part.op,v=>{
+   part.op=v
+   if(v==='list')part.value=''
+   refresh()
+  })
+  const valueOptions=part.op==='list'?{'':'Choose list',...Object.fromEntries(policyLists().map(l=>[l.Name,l.Name]))}:part.op==='is'?{true:'Yes',false:'No'}:null
+  const value=control(row,part.op==='in'?'Values · comma separated':part.op==='list'?'List':'Value',valueOptions,part.value,v=>{part.value=v;compose()})
+  if(part.op==='exists'){value.disabled=true;value.value='Present'}
+  value.placeholder=({'ip.src':'192.0.2.1','http.request.method':'POST','http.host':'example.com','http.request.uri.path':'/login','http.request.scheme':'https','waf.utc.weekday':'0 Sun – 6 Sat','waf.utc.hour':'0–23','waf.utc.minute':'0–59','waf.utc.date':'2026-12-01','waf.utc.time':'09:30','ip.src.country':'DE','cf.tls_version':'TLS1.3'})[part.field]||'Enter a value'
   if(scope||parts.length>1){
    const remove=document.createElement('button')
    remove.textContent='×';remove.setAttribute('aria-label','Remove condition '+(i+1))
    remove.onclick=()=>{parts.splice(i,1);build();compose()}
    row.append(remove)
   }
-  if(['header','cookie'].includes(part.field))control(container,part.field==='header'?'Header name':'Cookie name',null,part.name,v=>{part.name=v;compose()})
+  const t=types[part.field]
+  if(t==='map'){
+   const label={cookie:'Cookie name',header:'Header name',arg:'Parameter name'}[part.field]||'Key name'
+   control(container,label,null,part.name||'',v=>{part.name=v;compose()})
+  }
+  if(part.field.startsWith('waf.utc.')||part.field.startsWith('ip.src.')||part.field.startsWith('cf.tls')||part.field.startsWith('http.request.body.')){
+   const hint=document.createElement('small')
+   hint.textContent=part.field.startsWith('waf.utc.')?'UTC · Sunday is 0, Saturday is 6. Use 24-hour times such as 09:30.':part.field.startsWith('ip.src.')?'Requires a local GeoIP file. Use the actual client IP.':part.field.startsWith('cf.tls')?'Uses the TLS connection to Caddy.':'Inspects up to 128 KiB. Form and multipart fields need a complete body.'
+   container.append(hint)
+  }
+  if(t!=='bool'&&t!=='int'){
+   const details=document.createElement('details'),title=document.createElement('summary')
+   details.className='transform'
+   details.open=!!part.fn
+   title.textContent='Transform value'
+   details.append(title)
+   const options=t==='ip'?{'':'Original',cidr:'IPv4 network',cidr6:'IPv6 network'}:{...transforms}
+   if(t==='array'||t==='map')delete options.split
+   control(details,'Transform',options,part.fn||'',v=>{
+    part.fn=v;part.param=({substring:'0, 4',split:',',cidr:'24',cidr6:'64'})[v]||''
+    reset()
+   })
+   if(paramLabels[part.fn])control(details,paramLabels[part.fn],null,part.param||'',v=>{part.param=v;compose()})
+   container.append(details)
+  }
  })
 }
 function expression(parts){
  return parts.map((p,i)=>{
   if(p.children)return (i?' '+p.join+' ':'')+(p.neg?'not ':'')+'('+expression(p.children)+')'
-  let val=JSON.stringify(p.value)
-  if(p.field==='ip.src')val=p.value
-  else if(p.op==='matches'&&!p.value.includes('"'))val='r"'+p.value+'"'
-  const cmp=' '+p.op+' '+val
-  const name=p.field==='header'?p.name.trim().toLowerCase():p.name?.trim()
-  const expr=['header','cookie'].includes(p.field)?'any(http.request.'+p.field+'s['+JSON.stringify(name)+'][*]'+cmp+')':p.field+cmp
+  const expr=atom(p)
   return (i?' '+p.join+' ':'')+(p.neg?'not ':'')+expr
  }).join('')
 }
@@ -798,6 +1034,7 @@ const fieldsToSave=['Mode','Limit','Gray','Black','GraySeconds','GrayCap','Black
 const debugHome=ui.debuggerPanel.parentElement
 let activityKind='',activityRows=[],activityPage=0
 function switchPane(protect,settingsOnly=false,kind=''){
+ ui.listPanel.hidden=true
  activityKind=kind
  ui.activity.hidden=!kind
  ui.rulesPane.hidden=protect||!!kind
@@ -869,6 +1106,51 @@ ui.activityFilter.oninput=()=>{activityPage=0;activityList()}
 ui.eventsTab.onclick=()=>switchPane(false,false,'events')
 ui.clientsTab.onclick=()=>switchPane(false,false,'clients')
 ui.settingsTab.onclick=()=>switchPane(true,true)
+function policyLists(){
+ return lines.filter(line=>line.trim().startsWith('#@list ')).map(line=>JSON.parse(line.trim().slice(7)))
+}
+function renderLists(name=''){
+ const lists=policyLists()
+ ui.listPick.replaceChildren(new Option('New list',''),...lists.map(l=>new Option(l.Name,l.Name)))
+ const selected=lists.find(l=>l.Name===name)
+ ui.listPick.value=name
+ ui.listName.value=name
+ ui.listName.disabled=!!selected
+ ui.listType.value=selected?.Type||'ip'
+ ui.listEntries.value=selected?.Values.join('\n')||''
+ ui.deleteList.hidden=!selected
+ ui.saveList.disabled=ui.deleteList.disabled=dirty()
+ ui.saveList.textContent=selected?'Update list':'Create list'
+ message(ui.listStatus,dirty()?'Save or discard your draft rules before changing lists.':'',dirty())
+}
+ui.listsTab.onclick=()=>{
+ switchPane(false)
+ ui.rulesPane.hidden=true
+ ui.listPanel.hidden=false
+ ui.ruleTab.setAttribute('aria-pressed',false)
+ ui.listsTab.setAttribute('aria-pressed',true)
+ renderLists()
+}
+ui.listPick.onchange=()=>renderLists(ui.listPick.value)
+async function writeList(remove){
+ const old=ui.listPick.value
+ if(remove&&!confirm('Delete list '+old+'?'))return
+ const item={Name:ui.listName.value.trim(),Type:ui.listType.value,Values:ui.listEntries.value.split('\n').map(s=>s.trim()).filter(Boolean)}
+ ui.listPanel.inert=true
+ try{
+  const res=await fetch('/api/v1/lists'+(old?'/'+encodeURIComponent(old):''),{
+   method:remove?'DELETE':old?'PUT':'POST',headers:{'X-WAF-Key':key,'If-Match':'"'+revision+'"','Content-Type':'application/json'},body:remove?undefined:JSON.stringify(item)
+  })
+  if(!res.ok)throw Error((await res.json()).error)
+  base=await api('rules')
+  load()
+  renderLists(remove?'':item.Name)
+  message(ui.listStatus,remove?'List deleted':'List saved · Rules active')
+ }catch(e){message(ui.listStatus,e.message,true)}
+ finally{ui.listPanel.inert=false}
+}
+ui.saveList.onclick=()=>writeList(false)
+ui.deleteList.onclick=()=>writeList(true)
 ui.ruleTab.onclick=()=>switchPane(false)
 ui.protectTab.onclick=()=>switchPane(true)
 function scopeEditor(container,id,title){
@@ -914,7 +1196,7 @@ function scopeEditor(container,id,title){
  })
  const toggle=button('Expression',()=>{
   if(parts===null){
-   const parsed=parse(area.value)
+   const parsed=parseGroups(area.value)
    if(!parsed&&area.value.trim()&&!confirm('Replace this advanced expression with a new condition?'))return
    parts=parsed||[]
    render()
@@ -922,7 +1204,7 @@ function scopeEditor(container,id,title){
   }else{parts=null;render();area.focus()}
  })
  container.append(rows,wrap,tools)
- return {area,set(text){area.value=text;parts=text.trim()?parse(text):[];render()}}
+ return {area,set(text){area.value=text;parts=text.trim()?parseGroups(text):[];render()}}
 }
 const standardScope=scopeEditor(ui.standardScope,'StandardRule','Standard check condition')
 const rateScope=scopeEditor(ui.rateScope,'RateRule','Rate limit condition')
@@ -1041,6 +1323,7 @@ function validate(){
  if(!checked){
   const line=indices[current]
   const text=unpack(lines[line]).Expr.trim()
+  if(parts&&ui.builder.getAttribute('aria-pressed')==='true'&&parts.some(p=>types[p.field]==='map'&&!p.name?.trim())){invalid(current,'Enter the header, cookie or parameter name.');return}
   if(!text||text.startsWith('#')||/[\r\n]/.test(lines[line])){
    invalid(indices.indexOf(line),'Enter one expression on a single line.');return
   }
@@ -1116,8 +1399,9 @@ ui.test.onclick=async()=>{
  message(ui.result,'Testing…')
  try{
   const policy=dirty()||!revision?{Source:source()}:{Revision:revision}
+  if(!ui.debugCode.value||!ui.debugCode.checkValidity())throw Error('Use response codes from 200 to 599.')
   if(!ui.repeat.value||!ui.interval.value||!ui.repeat.checkValidity()||!ui.interval.checkValidity())throw Error('Use 1–100 requests and 0–3600 seconds between requests.')
-  const outcomes=await api('test',{...policy,Settings:settings(),Repeat:Number(ui.repeat.value),Interval:Number(ui.interval.value),URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
+  const outcomes=await api('test',{...policy,Settings:settings(),Repeat:Number(ui.repeat.value),Interval:Number(ui.interval.value),URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value,Body:ui.debugBody.value,ResponseStatus:Number(ui.debugCode.value),ResponseHeaders:ui.debugHeaders.value})
   if(id!==debugID)return
   const n=outcomes[0].rule
   const lines=outcomes.map((d,i)=>{
@@ -1135,7 +1419,7 @@ ui.test.onclick=async()=>{
   }
  }catch(err){if(id===debugID)message(ui.result,err.message,true)}
 }
-for(const el of [ui.method,ui.url,ui.ip,ui.headers,ui.repeat,ui.interval])el.oninput=clearDebug
+for(const el of [ui.method,ui.url,ui.ip,ui.headers,ui.debugCode,ui.debugHeaders,ui.debugBody,ui.repeat,ui.interval])el.oninput=clearDebug
 ui.url.onkeydown=e=>{if(e.key==='Enter')ui.test.click()}
 ui.logout.onclick=()=>location.reload()
 window.onbeforeunload=e=>{if((!ui.app.hidden&&(dirty()||protectionDirty))||running){e.preventDefault();e.returnValue=true}}
