@@ -13,6 +13,9 @@ import (
 )
 
 type protection struct {
+	trace                              []string
+	custom                             actionStore
+	modes                              map[string]string
 	mode                               string
 	disabled                           map[string]bool
 	trusted                            []netip.Prefix
@@ -32,6 +35,7 @@ type client struct {
 }
 
 type decision struct {
+	name                string
 	status, rule, retry int
 	reason              string
 }
@@ -50,8 +54,23 @@ func (w *WAF) configureSettings(cfg protectionSettings, live bool) error {
 			return fmt.Errorf("Unknown standard check")
 		}
 	}
-	if len(p.disabled) == 5 && p.mode != "off" {
-		return fmt.Errorf("Select at least one standard check or turn checks off")
+
+	p.modes = cfg.Modes
+	for k, v := range p.modes {
+		switch k {
+		case "traversal", "script_markup", "sql_union", "sensitive_file", "null_byte":
+		default:
+			return fmt.Errorf("Unknown managed check")
+		}
+		if v != "monitor" && v != "block" && v != "off" {
+			return fmt.Errorf("Invalid managed action")
+		}
+		p.disabled[k] = v == "off"
+	}
+	if p.mode == "off" {
+		for _, k := range []string{"traversal", "script_markup", "sql_union", "sensitive_file", "null_byte"} {
+			p.disabled[k] = p.modes[k] == "" || p.modes[k] == "off"
+		}
 	}
 	if p.mode != "off" && p.mode != "monitor" && p.mode != "block" {
 		return fmt.Errorf("WAF_STANDARD must be off, monitor or block")
@@ -109,6 +128,9 @@ func (w *WAF) configureSettings(cfg protectionSettings, live bool) error {
 			return fmt.Errorf("%s requires one expression", key)
 		}
 		policy := new(WAF)
+		if strings.HasPrefix(rule, "{") {
+			return fmt.Errorf("%s accepts only an expression", key)
+		}
 		if err := policy.compile([]byte(rule)); err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
@@ -126,6 +148,10 @@ func (w *WAF) configureSettings(cfg protectionSettings, live bool) error {
 	}
 	var err error
 	if err := cfg.validateCollector(); err != nil {
+		return err
+	}
+	w.page, err = renderPage(cfg.BlockPage)
+	if err != nil {
 		return err
 	}
 	p.logs, err = newEvents(cfg.Endpoint, cfg.token(), live)
@@ -185,34 +211,31 @@ func matchesScope(scope *WAF, r *http.Request, ip string) int {
 
 func (w *WAF) decide(r *http.Request, p *protection, now time.Time) decision {
 	ip := ""
-	if p != nil && (p.clients != nil || len(p.trusted) > 0) {
+	if p != nil && (p.clients != nil || len(p.trusted) > 0 || len(w.actions) > 0) {
 		ip = p.identity(r)
 	}
-	result := w.matchIP(r, ip)
-	d := decision{}
-	if result > 0 {
-		d = decision{status: 403, reason: "rule", rule: result}
-	}
-	if result < 0 {
-		d = decision{status: 400, reason: "evaluation_error"}
-	}
+	d, skipManaged, skipRate, terminal := w.runRules(r, p, ip, now)
 	if p == nil {
 		return d
 	}
-	if d.status == 0 && p.mode != "off" {
+	logged := !terminal && d.status == 0 && d.rule > 0
+	if !skipManaged && d.status == 0 && (p.mode != "off" || len(p.modes) > 0) {
 		switch hit := matchesScope(p.standardScope, r, ip); {
 		case hit < 0:
 			d = decision{status: 400, reason: "evaluation_error"}
 		case hit > 0:
-			d.reason = p.standard(r)
-			if p.mode == "block" && d.reason != "" && d.reason != "inspection_limit" {
-				d.status = 403
+			if reason := p.standard(r); reason != "" {
+				d = decision{reason: reason}
+				logged = false
+				if p.checkMode(reason) == "block" && reason != "inspection_limit" {
+					d.status = 403
+				}
 			}
 		}
 	}
-	if p.clients != nil {
+	if p.clients != nil && !terminal {
 		hit := 0
-		if p.limit > 0 {
+		if p.limit > 0 && !skipRate {
 			hit = matchesScope(p.scope, r, ip)
 		}
 		if hit < 0 {
@@ -220,10 +243,11 @@ func (w *WAF) decide(r *http.Request, p *protection, now time.Time) decision {
 		}
 		d = p.apply(ip, now, hit > 0, d)
 	}
-	if d.reason != "" {
+	if d.reason != "" && (!logged || d.status != 0) && !w.actions[d.rule].Quiet {
 		if ip == "" {
 			ip = p.identity(r)
 		}
+		d.name = w.actions[d.rule].Name
 		p.logs.record(ip, r.Method, d)
 	}
 	return d

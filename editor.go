@@ -101,8 +101,9 @@ func (d draft) simulate(policy *WAF) (any, error) {
 		results := make([]map[string]any, 0, d.Repeat)
 		now := time.Now()
 		for i := 0; i < d.Repeat; i++ {
+			preview.guard.trace = []string{}
 			decision := policy.decide(r, preview.guard, now)
-			results = append(results, map[string]any{"status": decision.status, "reason": decision.reason, "retry": decision.retry, "rule": decision.rule})
+			results = append(results, map[string]any{"status": decision.status, "reason": decision.reason, "retry": decision.retry, "rule": decision.rule, "trace": preview.guard.trace})
 			now = now.Add(time.Duration(d.Interval) * time.Second)
 		}
 		return results, nil
@@ -130,6 +131,10 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	}
 	out.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(out)
+	if r.URL.Path == "/events" || r.URL.Path == "/clients" || r.URL.Path == "/unblock" {
+		w.activity(out, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/protection") {
 		w.editProtection(out, r)
 		return
@@ -220,6 +225,10 @@ func (w *WAF) save(d draft, candidate *WAF) error {
 	}
 	w.handle, candidate.handle = candidate.handle, w.handle
 	w.mask = candidate.mask
+	w.actions = candidate.actions
+	if w.guard != nil {
+		w.guard.custom = actionStore{}
+	}
 	e.source = d.Source
 	e.revision = d.Revision
 	return nil

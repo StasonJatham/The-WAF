@@ -12,9 +12,9 @@
   <a href="#settings">Settings</a>
 </p>
 
-The WAF checks incoming requests against a compiled set of rules. The first custom rule match returns a **403** page. Built-in URI checks start in monitor mode. Optional rate and repeat-offender limits can also stop requests. Build rules visually, test them against a simulated request, and save changes without restarting the proxy.
+The WAF checks incoming requests against a compiled set of rules. Each custom rule pairs conditions with an action. Built-in URI checks start in monitor mode. Optional rate and repeat-offender limits can also stop requests. Build rules visually, test them against a simulated request, and save changes without restarting the proxy.
 
-![The WAF rule builder with a POST request to /demo/private matching rule 2](docs/screenshots/editor.png)
+![Named login rule with an independent rate limit in the visual editor](docs/screenshots/actions.png)
 
 ## Quickstart
 
@@ -67,6 +67,30 @@ Paste the generated key into `WAF_UI_SECRET` in `.env`. On Linux set `WAF_UID` t
 4. Choose **Save changes** to apply the custom rules. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
 
 The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the active compiled policy. If another rule matches, **View rule** opens it directly. It never contacts the supplied URL. Use **Client IP, cookies and headers** to simulate additional request fields.
+
+### Conditions and actions
+
+Choose **Add rule**, give it a name, add conditions or groups, then pick an action. Use **Expression** for more complex nesting. Drag a rule to change its priority or use **Up** and **Down**. **Duplicate** starts disabled. The list supports name and expression search and filtering by action or enabled state.
+
+| Action | On a match |
+| --- | --- |
+| Allow | Forward immediately, skipping subsequent rules and global checks. |
+| Block | Stop and return the configured 403 page. |
+| Log | Record a security event and continue evaluating. |
+| Rate limit | Count only matching requests for this rule. Continue below the limit. On excess, return 429 or 403 and start a temporary penalty for that key. |
+| Graylist | Return 429 and temporarily limit the client IP across all routes. |
+| Blacklist | Return 403 and temporarily block the client IP across all routes. |
+| Skip | Skip the selected managed URI checks or global rate limit. Subsequent custom rules still run. |
+
+To protect login submissions without counting other API traffic, try this example.
+
+1. Choose **Add rule**, name it **Login requests** and set **URI path equals /login** AND **Method equals POST**.
+2. Select **Rate limit**, set **Requests** to 5 and **Period** to 60 seconds. Choose **Client IP**, **Limit · 429**, and a 300-second penalty.
+3. Enable **Double repeat penalties** and set the maximum to 3,600 seconds. Test six consecutive POST requests in **Repeat requests**. Only the sixth should receive 429. Test a different route before saving.
+
+Each rate rule has a separate fixed window. The client key can include the host or normalized path. A new window starts after a penalty expires. Repeat penalties reset one hour after expiry. An active custom graylist or blacklist applies before new rule matches. Saving custom rules clears the per-rule counters and penalties. Check the client IP before enabling limits behind another proxy.
+
+**Events** shows the last 500 security events on this instance. Use **Clients** to inspect active penalties and **Unblock** to clear all local counters and penalties for an IP. A new matching request can start another penalty. History and client state are in memory. Refresh to see the latest entries.
 
 <details>
 <summary>See mobile editing and a live regex error</summary>
@@ -184,7 +208,9 @@ For a read-only policy add `-v "$PWD/config:/etc/caddy/policy:ro"` before the im
 
 ## Traffic protection
 
-Open [the editor](http://localhost:9090/) and select **Protection**. The tab controls standard checks, rate limits, repeat penalties, trusted proxies and the JSON collector. **Firewall rules** and **Protection** save independently. The debugger tests both drafts together.
+Open [the editor](http://localhost:9090/) and select **Managed rules**. Choose a default action and optionally override each URI check with **Off**, **Monitor** or **Block**. A blocking signal takes precedence over a monitor signal. Global limits and repeat penalties are below the checks.
+
+**Settings** controls trusted proxy CIDRs, JSON delivery and the block page. **Save settings** applies Managed rules and Settings together. Custom rules save separately. The debugger tests both drafts together without mutating live state.
 
 ![Protection settings with a scoped rate limit and request debugger](docs/screenshots/protection.png)
 
@@ -193,11 +219,11 @@ Open [the editor](http://localhost:9090/) and select **Protection**. The tab con
 1. Set **Requests per minute** to `2`. Under **Rate limit**, add a condition for **URI path equals /login**. Add **AND Method equals POST**. You can also use named cookies, custom headers, OR and NOT, or switch to **Expression** for grouped conditions.
 2. Enter `https://example.com/login` in **Request debugger**, select **POST** and open **Repeat requests**. Set **Requests** to `3` and **Seconds apart** to `0`. With the demo rules, the third request gets a simulated 429. Try GET to verify it stays outside the limit.
 3. Each test starts with fresh counters. It sends nothing upstream or to the log collector. To preview exponential penalties, set graylisting to 2 strikes and blacklisting to 4, then repeat requests to the demo blocked path `/fobidden` at 30-second intervals.
-4. Choose **Discard** to leave live traffic unchanged. **Save protection** validates again, applies immediately and resets live counters. A stale tab cannot overwrite another save. After an external file change, restart the container and reload the editor.
+4. Choose **Discard** to leave live traffic unchanged. **Save settings** validates again, applies immediately and resets live counters. A stale tab cannot overwrite another save. After an external file change, restart the container and reload the editor.
 
 ### Storage and precedence
 
-Start with [.env.example](.env.example). Until the first protection save, the container reads the protection variables at startup. Saving creates `config/protection.json`, a complete snapshot that takes precedence over those variables on restart. The UI key, upstream and block page still come from the environment. To return to environment settings, move the snapshot to a private backup outside the repository and recreate the container. Mount the policy directory read-write for durable changes.
+Start with [.env.example](.env.example). Until the first protection save, the container reads the protection variables at startup. Saving creates `config/protection.json`, a complete snapshot that takes precedence over those variables on restart. The UI key and upstream still come from the environment. Blank block page options inherit container defaults. To return to environment settings, move the snapshot to a private backup outside the repository and recreate the container. Mount the policy directory read-write for durable changes.
 
 Keep the snapshot private. A token entered in the UI is stored there in plaintext with file mode `0600` and is never returned by the editor API. An existing environment token stays in the environment and is only reused for its original collector URL. Changing the endpoint clears the old token unless you enter a replacement. The snapshot is excluded from Git and Docker builds.
 
@@ -230,7 +256,7 @@ WAF_BLACK_AFTER=10
 - Each client has a fixed 60-second window starting on its first counted request. Extra requests return **429** with `Retry-After`.
 - Custom and standard blocks and rate denials each count as one strike. Monitor events and upstream responses add none. The rate scope only controls counting toward the minute limit.
 - With the default durations, once the gray threshold is reached, subsequent requests across **all routes** receive **429** for 30 seconds. Each new strike after expiry doubles the duration up to one hour. Requests during a penalty never extend it.
-- At the black threshold, subsequent requests receive **403** for one hour. When enabled, this threshold must exceed the gray threshold. Strikes reset after an hour without a new strike. In **Protection**, adjust the first graylist penalty, graylist maximum and blacklist duration from 1 to 3,600 seconds. Set both graylist durations equal for a fixed delay.
+- At the black threshold, subsequent requests receive **403** for one hour. When enabled, this threshold must exceed the gray threshold. Strikes reset after an hour without a new strike. In **Managed rules**, adjust the first graylist penalty, graylist maximum and blacklist duration from 1 to 3,600 seconds. Set both graylist durations equal for a fixed delay.
 - Each process keeps up to 65,536 client entries in memory, evicting the least recently used first. Restarting clears state. Replicas have independent counters.
 
 ### JSON security events
@@ -326,7 +352,12 @@ Use trusted embed URLs only. Visitors’ browsers load frames directly as they a
 
 ## Rule examples
 
-Edit [config/rules.txt](config/rules.txt). Use one block expression per line. Blank lines and lines beginning with `#` are ignored.
+Edit [config/rules.txt](config/rules.txt). A plain expression on its own line remains a Block rule. Named rules and actions use one JSON object per line. Both formats can be mixed. Blank lines and lines beginning with `#` are ignored.
+
+```json
+{"Name":"Login requests","Expr":"http.request.uri.path eq \"/login\" and http.request.method eq \"POST\"","Action":"rate","Limit":5,"Period":60,"By":"ip","Exceed":"429","Duration":300,"Max":3600}
+```
+
 
 | Goal | Expression |
 | --- | --- |
@@ -357,8 +388,8 @@ This implements a subset of the [Rules language](https://developers.cloudflare.c
 - Request fields include `http.host`, `http.user_agent`, `http.cookie`, `http.referer`, `ssl`, and `ip.src` (direct peer unless trusted proxies are configured).
 - Under `http.request.` the fields are `method`, `scheme`, `version`, `full_uri`, `uri`, `uri.path`, `uri.query`, `uri.args`, `headers` and `cookies`. The URI, path and query also have `raw.` variants.
 - Functions include ASCII `lower` and `upper`, byte `len`, `starts_with`, `ends_with`, `any` and `all`.
-- Header keys are lowercase. Cookie names are case-sensitive and repeated values are preserved. In the debugger enter a `Cookie: App.Mode=preview` header. The builder supports AND, OR and NOT. Use expression mode for explicit grouping. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
-- No body inspection, Cloudflare scores, managed lists, managed rules, challenge actions or response phases. Editor rules always block.
+- Header keys are lowercase. Cookie names are case-sensitive and repeated values are preserved. In the debugger enter a `Cookie: App.Mode=preview` header. The builder supports AND, OR and NOT. Use Add group for grouped conditions and Expression mode for deeper nesting. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
+- No body inspection, Cloudflare scores, Cloudflare managed lists or managed rule packs, challenge actions or response phases.
 
 ## Browser checks
 
@@ -370,4 +401,4 @@ After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and i
 docker build --target benchmark --no-cache-filter benchmark --progress=plain .
 ```
 
-Standalone string equalities on fields such as host, method and URI path use per-field indexes. The first matching rule still wins across indexed and other expressions. The benchmark includes separate policies of 5,000 exact paths and 5,000 hostnames and runs the allowed path with a no-op next handler, a single regex and the demo policy. It excludes network and upstream time. Go allocation counts exclude Rust. The normal image build runs the Go integration tests against the linked engine and validates the Caddyfile.
+Standalone string equalities on fields such as host, method and URI path use per-field indexes. Indexed and other expressions run in policy order. Evaluation continues after non-terminal matches. The benchmark includes separate policies of 5,000 exact paths and 5,000 hostnames and runs the allowed path with a no-op next handler, a single regex and the demo policy. It excludes network and upstream time. Go allocation counts exclude Rust. The normal image build runs the Go integration tests against the linked engine and validates the Caddyfile.

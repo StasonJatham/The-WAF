@@ -15,6 +15,8 @@ import (
 )
 
 type protectionSettings struct {
+	Modes                                                               map[string]string
+	BlockPage                                                           map[string]string
 	Mode, StandardRule, RateRule, Limit, Gray, Black, Trusted, Endpoint string
 	GraySeconds, GrayCap, BlackSeconds                                  string
 	Disabled                                                            []string
@@ -157,6 +159,8 @@ func (w *WAF) editProtection(out http.ResponseWriter, r *http.Request) {
 		http.Error(out, "Cannot replace protection settings", 500)
 		return
 	}
+	candidate.guard.logs.history = w.guard.logs.history
+	w.page = candidate.page
 	w.guard, candidate.guard = candidate.guard, w.guard
 	w.settings, w.settingsFile = cfg, string(data)
 	e.settingsRevision = rand.Text()

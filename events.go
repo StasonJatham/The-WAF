@@ -13,6 +13,7 @@ import (
 
 // Local JSON lines are authoritative. A stalled collector cannot stall requests.
 type events struct {
+	history *history
 	*slog.Logger
 	queue   chan []byte
 	done    chan struct{}
@@ -20,7 +21,7 @@ type events struct {
 }
 
 func newEvents(endpoint, token string, live bool) (*events, error) {
-	e := &events{}
+	e := &events{history: new(history)}
 	var dst io.Writer = os.Stderr
 	if endpoint != "" {
 		u, err := httpsURL(endpoint)
@@ -82,11 +83,18 @@ func (e *events) record(ip, method string, d decision) {
 	if e == nil {
 		return
 	}
+	e.history.add(activityEvent{time.Now(), ip, method, d.reason, d.name, d.rule, d.status, d.retry})
 	action := "block"
 	if d.status == 0 {
 		action = "monitor"
+		if d.rule > 0 {
+			action = d.reason
+		}
 	}
 	attrs := []any{"action", action, "client_ip", ip, "method", method, "reason", d.reason}
+	if d.name != "" {
+		attrs = append(attrs, "rule_name", d.name)
+	}
 	if d.status != 0 {
 		attrs = append(attrs, "status", d.status)
 	}

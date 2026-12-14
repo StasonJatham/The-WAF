@@ -4,7 +4,7 @@ package main
 #cgo LDFLAGS: -lwaf -ldl -lm -lpthread
 #include <stdint.h>
 void *waf_new(void*, size_t, uint64_t*, char*);
-int waf_check(void*, void*, size_t);
+int waf_check(void*, void*, size_t, int);
 void waf_free(void*);
 */
 import "C"
@@ -43,6 +43,7 @@ type WAF struct {
 	File         string `json:"file"`
 	editor       *editor
 	guard        *protection
+	actions      map[int]actionRule
 	settings     protectionSettings
 	settingsFile string
 	page         []byte
@@ -68,10 +69,6 @@ func (WAF) CaddyModule() caddy.ModuleInfo {
 
 func (w *WAF) Provision(caddy.Context) error {
 	data, err := os.ReadFile(w.File)
-	if err != nil {
-		return err
-	}
-	w.page, err = renderBlockPage()
 	if err != nil {
 		return err
 	}
@@ -123,6 +120,13 @@ func validateKeys(data []byte) error {
 func (w *WAF) compile(data []byte) error {
 	if len(data) == 0 {
 		return fmt.Errorf("empty rules file")
+	}
+	if bytes.Contains(data, []byte("{")) {
+		var err error
+		data, err = w.parseActions(data)
+		if err != nil {
+			return err
+		}
 	}
 	if err := validateKeys(data); err != nil {
 		return err
@@ -233,6 +237,11 @@ func (w *WAF) match(r *http.Request) int {
 	return w.matchIP(r, "")
 }
 func (w *WAF) matchIP(r *http.Request, ip string) int {
+	b := w.encode(r, ip)
+	defer b.release()
+	return w.nextMatch(b, 0)
+}
+func (w *WAF) encode(r *http.Request, ip string) *buffer {
 	b := pool.Get().(*buffer)
 	*b = (*b)[:0]
 	scheme := "http"
@@ -323,11 +332,15 @@ func (w *WAF) matchIP(r *http.Request, ip string) int {
 			b.pairs(cookies, false)
 		}
 	}
-	result := int(C.waf_check(w.handle, unsafe.Pointer(unsafe.SliceData(*b)), C.size_t(len(*b))))
+	return b
+}
+func (w *WAF) nextMatch(b *buffer, after int) int {
+	return int(C.waf_check(w.handle, unsafe.Pointer(unsafe.SliceData(*b)), C.size_t(len(*b)), C.int(after)))
+}
+func (b *buffer) release() {
 	if cap(*b) <= 65536 {
 		pool.Put(b)
 	}
-	return result
 }
 
 func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
@@ -336,10 +349,11 @@ func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp
 		e.mu.RLock()
 	}
 	var now time.Time
-	if w.guard != nil && w.guard.clients != nil {
+	if w.guard != nil && (w.guard.clients != nil || len(w.actions) > 0) {
 		now = time.Now()
 	}
 	d := w.decide(r, w.guard, now)
+	page := w.page
 	if e != nil {
 		e.mu.RUnlock()
 	}
@@ -357,7 +371,7 @@ func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp
 		out.Header().Set("Cache-Control", "no-store")
 		out.WriteHeader(http.StatusForbidden)
 		if r.Method != "HEAD" {
-			_, err := out.Write(w.page)
+			_, err := out.Write(page)
 			return err
 		}
 	default:

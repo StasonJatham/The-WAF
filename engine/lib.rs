@@ -27,7 +27,7 @@ const FIELDS: &[&str] = &[
 struct Rules {
     scheme: Scheme,
     filters: Vec<(i32, Filter)>,
-    exact: [HashMap<Vec<u8>, i32>; FIELDS.len()],
+    exact: [HashMap<Vec<u8>, Vec<i32>>; FIELDS.len()],
     mask: u64,
 }
 
@@ -160,7 +160,7 @@ fn compile(source: &str) -> Result<Rules, String> {
     let scheme = b.build();
     let mut mask = 0;
     let mut filters = Vec::new();
-    let mut exact: [HashMap<Vec<u8>, i32>; FIELDS.len()] = Default::default();
+    let mut exact: [HashMap<Vec<u8>, Vec<i32>>; FIELDS.len()] = Default::default();
     let mut number = 0;
     for (i, line) in source.lines().enumerate() {
         let line = line.trim();
@@ -180,7 +180,7 @@ fn compile(source: &str) -> Result<Rules, String> {
                 rhs: ComparisonRhs::Literal(LiteralValue::Bytes(value)),
             } = cmp.operator()
         {
-            exact[field.index()].entry(value.to_vec()).or_insert(number);
+            exact[field.index()].entry(value.to_vec()).or_default().push(number);
             mask |= 1 << field.index();
             continue;
         }
@@ -215,14 +215,15 @@ fn read<'a>(buf: &mut &'a [u8]) -> &'a [u8] {
     data
 }
 
-fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
+fn check(r: &Rules, mut buf: &[u8], after: i32) -> Option<i32> {
+    let next = |ids: &Vec<i32>| ids.get(ids.partition_point(|i| *i <= after)).copied();
     // Pure equality policies need neither a per-request execution context nor a scan.
     if r.filters.is_empty() {
         let mut hit = i32::MAX;
         let mut fields = r.mask;
         while fields != 0 {
             let index = fields.trailing_zeros() as usize;
-            if let Some(&rule) = r.exact[index].get(read(&mut buf)) {
+            if let Some(rule) = r.exact[index].get(read(&mut buf)).and_then(next) {
                 hit = hit.min(rule);
             }
             fields &= fields - 1;
@@ -257,7 +258,7 @@ fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
             }
             _ => {
                 let bytes = read(&mut buf);
-                if let Some(&rule) = r.exact[field.index()].get(bytes) {
+                if let Some(rule) = r.exact[field.index()].get(bytes).and_then(next) {
                     if rule == 1 {
                         return Some(1);
                     }
@@ -270,7 +271,8 @@ fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
         };
         ctx.set_field_value(field, value).ok()?;
     }
-    for (index, filter) in &r.filters {
+    let start = r.filters.partition_point(|(id, _)| *id <= after);
+    for (index, filter) in &r.filters[start..] {
         if hit != 0 && *index > hit {
             break;
         }
@@ -302,9 +304,9 @@ unsafe extern "C" fn waf_new(p: *const u8, n: usize, mask: *mut u64, err: *mut u
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn waf_check(r: *const Rules, p: *const u8, n: usize) -> i32 {
+unsafe extern "C" fn waf_check(r: *const Rules, p: *const u8, n: usize, after: i32) -> i32 {
     catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        check(&*r, std::slice::from_raw_parts(p, n))
+        check(&*r, std::slice::from_raw_parts(p, n), after)
     }))
     .ok()
     .flatten()

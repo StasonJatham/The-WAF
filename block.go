@@ -49,7 +49,22 @@ func httpsURL(raw string) (*url.URL, error) {
 }
 
 // Render once at startup. The proxy never fetches a configured URL.
-func renderBlockPage() ([]byte, error) {
+func renderBlockPage() ([]byte, error) { return renderPage(nil) }
+func renderPage(overrides map[string]string) ([]byte, error) {
+	for k := range overrides {
+		switch k {
+		case "BLOCK_PAGE", "BLOCK_TITLE", "BLOCK_TAB_TITLE", "BLOCK_BRAND", "BLOCK_LABEL", "BLOCK_TEXT", "BLOCK_LINK_TEXT", "BLOCK_LINK_URL", "BLOCK_TARGETS", "BLOCK_TARGET_LABELS", "BLOCK_FRAME_MODE", "BLOCK_BACKGROUND", "BLOCK_FOREGROUND", "BLOCK_ACCENT", "BLOCK_AUTOPLAY", "BLOCK_MUTED", "BLOCK_LOOP", "BLOCK_CONTROLS", "BLOCK_SHOW_LINKS", "BLOCK_SHOW_LOGO", "BLOCK_TILE_WIDTH", "BLOCK_GAP":
+		default:
+			return nil, fmt.Errorf("Unknown block page option %s", k)
+		}
+	}
+	setting := func(k, fallback string) string {
+		if v, ok := overrides[k]; ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		return setting(k, fallback)
+	}
+
 	mode := setting("BLOCK_PAGE", "default")
 	src := blockPage
 	c := blockConfig{Title: "Request blocked", Brand: "The WAF", Label: "403 / FORBIDDEN",
@@ -63,7 +78,7 @@ func renderBlockPage() ([]byte, error) {
 		c.Title, c.Text, c.Label = "Access denied.", "", "403 / REQUEST BLOCKED"
 		c.Background, c.Foreground, c.Accent = "#120e1c", "#fcf1e0", "#ff9ac4"
 		c.ShowLogo = false
-		if err := c.loadFrames(); err != nil {
+		if err := c.loadFrames(setting); err != nil {
 			return nil, err
 		}
 	default:
@@ -121,7 +136,7 @@ func renderBlockPage() ([]byte, error) {
 	return page.Bytes(), nil
 }
 
-func (c *blockConfig) loadFrames() error {
+func (c *blockConfig) loadFrames(setting func(string, string) string) error {
 	for _, size := range []struct {
 		key      string
 		dst      *int
