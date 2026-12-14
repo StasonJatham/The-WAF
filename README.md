@@ -17,6 +17,14 @@ The WAF checks incoming requests against a compiled set of rules. The first matc
 
 ## Quickstart
 
+| Your setup | Start here |
+| --- | --- |
+| The WAF will handle public HTTPS and route requests to your app | [WAF + reverse proxy](#waf-as-your-reverse-proxy) |
+| You already have a central reverse proxy | [Transparent HTTP hop](#behind-an-existing-reverse-proxy) |
+| You just want to try the sample rules | [Local demo](#local-demo) |
+
+### Local demo
+
 Install Git and Docker with the Compose plugin. The build runs inside Docker. The demo includes its own origin, so you can test it without an application server.
 
 ```sh
@@ -39,7 +47,7 @@ curl -i -H 'X-Waf-Test: block' http://localhost:8080/ # 403  header matches
 Run `docker compose down` to stop. The policy stays in [config/rules.txt](config/rules.txt).
 
 > [!IMPORTANT]
-> The sample policy demonstrates three matches. Review the [supported rule language](#compatibility) and write rules for your application before deployment. Both published ports default to loopback. Use a TLS terminator for public traffic.
+> The sample policy demonstrates three matches. Review the [supported rule language](#compatibility) and write rules for your application before deployment. The local demo binds both ports to loopback.
 
 ## Rule editor and request debugger
 
@@ -73,20 +81,93 @@ Keep the editor on a private network. The browser holds the key in memory until 
 
 ## Proxy your application
 
-If needed, copy [.env.example](.env.example) to `.env`. Set `UPSTREAM`. Choose an address reachable **from the container**.
+Run these commands once if you skipped the demo. Use a current Docker Compose plugin.
+
+```sh
+git clone https://github.com/StasonJatham/The-WAF.git
+cd The-WAF
+cp -n .env.example .env
+```
+
+Set `UPSTREAM` in `.env` to the **private application address** reachable from inside the container. Omit the path. Using the public hostname here can send requests back through the same proxy in a loop.
 
 | Application | Example value |
 | --- | --- |
-| Docker service on a shared network | `app:3000` |
-| Local service on Docker Desktop | `host.docker.internal:3000` |
-| HTTPS origin with a trusted certificate | `https://app.example.org` |
+| App on the Docker Desktop host | `host.docker.internal:3000` |
+| Container on a [shared Docker network](https://docs.docker.com/compose/how-tos/networking/) | `app:3000` |
+| Private HTTPS origin with a trusted certificate | `https://origin.example.org` |
 
-Use a host and port or HTTPS origin without a path. Keep the application private so clients reach it through the proxy. The bundled listener serves HTTP. Put it behind a TLS terminator for public traffic.
+For an app in another Compose project, [attach its Docker network](#shared-docker-networks) so the service name resolves. Keep the app port private. Review [the demo rules](config/rules.txt) before exposing either setup to public traffic.
+
+### WAF as your reverse proxy
+
+`Browser → The WAF (HTTPS + rules) → app`
+
+Point your domain’s DNS at this server and make TCP ports 80 and 443 available to Caddy. Set `SITE_HOST=app.example.com` in `.env` using your own domain. Replace the demo `UPSTREAM` as described above.
+
+Run as a non-root user from the repository directory. The [HTTPS Compose file](examples/https.yaml) replaces the demo ports using [Compose override syntax](https://docs.docker.com/reference/compose-file/merge/#replace-value). The [Caddyfile](examples/Caddyfile.https) enables [automatic HTTPS](https://caddyserver.com/docs/automatic-https) and checks rules before forwarding.
 
 ```sh
-docker compose up -d
+mkdir -p -m 700 ../thewaf-data
+cp -n examples/https.yaml compose.override.yaml
+export WAF_UID="$(id -u)"
+docker compose up -d --build
 docker compose logs -f waf
 ```
+
+Keep `../thewaf-data` private and persistent. It holds certificate keys and must be writable by `WAF_UID`. Save that numeric UID in `.env` for future deployments. Compose automatically loads `compose.override.yaml` on subsequent runs. If you already have an override, merge the HTTPS settings into it manually. The editor stays on loopback.
+
+### Behind an existing reverse proxy
+
+`Browser → central proxy (HTTPS) → The WAF (HTTP) → app`
+
+Start with the stock `compose.yaml` and omit the HTTPS override above. Keep DNS, certificates and public ports on your existing proxy. Set `UPSTREAM` to the app address the central proxy used previously. Leave `BIND_ADDRESS=127.0.0.1` and `PORT=8080` in `.env`.
+
+```sh
+docker compose up -d --build
+curl -i -H 'Host: app.example.com' http://127.0.0.1:8080/
+```
+
+Once the app responds, change only its backend on the central proxy. For **Caddy on the same host**, keep the existing site settings and update the proxy destination.
+
+```caddyfile
+app.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+For **a containerized proxy**, [attach its Docker network](#shared-docker-networks) and use `http://waf:8080` as the backend. Loopback inside the proxy container points to the proxy itself.
+
+Preserve the original Host, method, path and query string. Reload the central proxy and keep the editor port 9090 out of public routes.
+
+**What stays transparent?** Visitors keep the same URL. This is an inline HTTP proxy. It requires the central proxy to decrypt HTTPS and forward requests. With this setup, `ip.src` sees the central proxy peer, `ssl` is false and `http.request.scheme` is `http`. Forwarded headers do not change those rule fields. Check [Caddy’s forwarded header defaults](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) if your app depends on the original IP or scheme.
+
+### Shared Docker networks
+
+To reach another container by name, add its network to `compose.override.yaml` next to `compose.yaml`. Merge into the existing `waf` service if using the HTTPS example. Replace `proxy_net` with the network name from `docker network ls`, then run `docker compose up -d`.
+
+```yaml
+services:
+  waf:
+    networks: [default, edge]
+networks:
+  edge:
+    external: true
+    name: proxy_net
+```
+
+If the app and central proxy use separate networks, add a second external network for the app and include it in the service’s network list. Only The WAF needs to join both.
+
+### Verify either setup
+
+With the sample policy enabled, test through the public hostname. Replace `app.example.com` with your domain and use a known working app path.
+
+```sh
+curl -i https://app.example.com/                        # your application's response
+curl -i -H 'X-Waf-Test: block' https://app.example.com/ # 403 from The WAF
+```
+
+If both requests reach your app, check that the public route points to The WAF and that the sample header rule is active.
 
 ### Docker without Compose
 

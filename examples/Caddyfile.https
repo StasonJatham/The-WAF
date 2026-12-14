@@ -1,0 +1,10 @@
+{
+	admin off
+}
+
+{$SITE_HOST} {
+	route {
+		waf /etc/caddy/policy/rules.txt
+		reverse_proxy {$UPSTREAM}
+	}
+}

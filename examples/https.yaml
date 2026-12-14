@@ -1,0 +1,14 @@
+services:
+  waf:
+    restart: unless-stopped
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "127.0.0.1:${UI_PORT:-9090}:9090"
+    environment:
+      SITE_HOST: "${SITE_HOST:?Set SITE_HOST to your public hostname}"
+      UPSTREAM: "${UPSTREAM:?Set UPSTREAM to your private application}"
+      XDG_DATA_HOME: /data
+    volumes:
+      - ./examples/Caddyfile.https:/etc/caddy/Caddyfile:ro
+      - ../thewaf-data:/data
