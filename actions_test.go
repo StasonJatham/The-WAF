@@ -29,7 +29,7 @@ func actionPolicy(t *testing.T, rules ...actionRule) *WAF {
 
 func TestActionOrder(t *testing.T) {
 	for _, expr := range []string{`http.request.method eq "GET"`, `http.request.method matches "^GET$"`} {
-		w := actionPolicy(t, actionRule{Expr: expr, Action: "log", Name: "record"}, actionRule{Expr: expr, Action: "block", Disabled: true}, actionRule{Expr: expr, Action: "allow"}, actionRule{Expr: expr, Action: "block"})
+		w := actionPolicy(t, actionRule{Expr: expr, Action: "log", Name: "record"}, actionRule{Expr: expr, Action: "blacklist", Duration: 30, Max: 30, Disabled: true}, actionRule{Expr: expr, Action: "allow"}, actionRule{Expr: expr, Action: "block"})
 		if request(t, w, "/x", "").Code != 200 {
 			t.Fatal("allow failed")
 		}
@@ -94,5 +94,24 @@ func TestManagedModes(t *testing.T) {
 	w.guard.modes = map[string]string{"script_markup": "monitor", "sensitive_file": "block"}
 	if request(t, w, "/search?q=%3Cscript%3E", "").Code != 200 || request(t, w, "/.git/config?q=%3Cscript%3E", "").Code != 403 {
 		t.Fatal("managed precedence")
+	}
+}
+
+func TestPolicyUniqueness(t *testing.T) {
+	for _, tc := range []struct{ first, second, want string }{
+		{`http.host eq "one"`, `http.host eq "one"`, "Duplicate of rule 1"},
+		{`http.host eq "one"`, `{"ID":"two","Name":"Different","Expr":"http.host   eq \"one\"","Action":"block","Disabled":true,"Quiet":true}`, "Duplicate of rule 1"},
+		{`{"Name":"Shop Login","Expr":"ssl","Action":"log"}`, `{"Name":"  SHOP   login ","Expr":"not ssl","Action":"allow","Disabled":true}`, "Name already used by rule 1"},
+		{`ssl`, `{"Name":"   ","Expr":"not ssl","Action":"allow"}`, "Use a nonblank"},
+		{`http.user_agent eq "a  b"`, `http.user_agent eq "a b"`, ""},
+		{`http.user_agent matches r"a  b"`, `http.user_agent matches r"a b"`, ""},
+		{`ssl`, `{"Expr":"ssl","Action":"log"}`, ""},
+	} {
+		var w WAF
+		err := w.compile([]byte("# policy\n" + tc.first + "\n\n" + tc.second))
+		w.Cleanup()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), "line 4: "+tc.want)) {
+			t.Errorf("%s: got %v, want %q", tc.second, err, tc.want)
+		}
 	}
 }

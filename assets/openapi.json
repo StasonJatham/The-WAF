@@ -1282,12 +1282,12 @@
         "properties": {
           "Name": {
             "type": "string",
-            "description": "Display name, up to 160 UTF-8 bytes.",
+            "description": "Optional single-line name up to 160 UTF-8 bytes. Nonempty names must be unique across all rules, including disabled ones, ignoring case and extra spaces.",
             "maxLength": 160
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression.",
+            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
             "minLength": 1
           },
           "Action": {
@@ -1436,12 +1436,12 @@
         "properties": {
           "Name": {
             "type": "string",
-            "description": "Display name, up to 160 UTF-8 bytes.",
+            "description": "Optional single-line name up to 160 UTF-8 bytes. Nonempty names must be unique across all rules, including disabled ones, ignoring case and extra spaces.",
             "maxLength": 160
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression.",
+            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
             "minLength": 1
           },
           "Action": {
@@ -1517,12 +1517,12 @@
           },
           "Name": {
             "type": "string",
-            "description": "Display name, up to 160 UTF-8 bytes.",
+            "description": "Optional single-line name up to 160 UTF-8 bytes. Nonempty names must be unique across all rules, including disabled ones, ignoring case and extra spaces.",
             "maxLength": 160
           },
           "Expr": {
             "type": "string",
-            "description": "One Wirefilter expression.",
+            "description": "One Wirefilter expression. Repeating the same condition, action and action settings returns 422 even if the name, ID, logging preference or enabled state changes.",
             "minLength": 1
           },
           "Action": {

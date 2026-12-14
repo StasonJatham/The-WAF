@@ -64,7 +64,7 @@ Paste the generated key into `WAF_UI_SECRET` in `.env`. On Linux set `WAF_UID` t
 
 1. Select **Rule 2**. The builder combines **Method equals POST** and **URI path equals /demo/private**.
 2. Enter `https://example.com/demo/private` in the debugger. Select **POST** and **Test request**. You should see **Blocked 403 · Rule 2 matched**. Switch to **GET** and test again to see **Allowed**.
-3. Choose **Expression** to edit the rule directly. The compiler checks changes after a 140 ms typing pause. Errors disable testing and saving.
+3. Choose **Expression** to edit the rule directly. The compiler checks changes after a 100 ms typing pause. Errors disable testing and saving.
 4. Choose **Save changes** to apply the custom rules. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
 
 The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the active compiled policy. If another rule matches, **View rule** opens it directly. It never contacts the supplied URL. Use **Client IP, cookies and headers** to simulate additional request fields.
@@ -72,6 +72,13 @@ The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the
 ### Conditions and actions
 
 Choose **Add rule**, give it a name, add conditions or groups, then pick an action. Use **Expression** for more complex nesting. Drag a rule to change its priority or use **Up** and **Down**. **Duplicate** starts disabled. The list supports name and expression search and filtering by action or enabled state.
+
+**Rule safeguards**
+
+- Names are optional. If supplied, use a unique single-line name up to 160 UTF-8 bytes. Case and extra spaces do not distinguish names. Disabled rules also reserve their names.
+- **Duplicate** creates a disabled draft with a suggested name. Change its condition, action or action settings before saving. Changing only the name, ID, logging preference or enabled state still counts as a duplicate. A plain expression counts as a Block rule.
+- The check compares expression text, preserving quoted values and ignoring surrounding whitespace and repeated spaces between tokens. Hash-delimited raw strings use trimmed text. It does not infer logical equivalence or detect every overlap. Separate Log and Block actions on the same condition are allowed.
+- The editor shows the conflicting rule numbers. REST writes return HTTP 422 and keep the active policy unchanged. Before upgrading, check existing policy files for duplicates. Startup validation rejects conflicts too.
 
 | Action | On a match |
 | --- | --- |

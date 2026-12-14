@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Plain expressions keep their original first-match block semantics.
@@ -28,8 +29,8 @@ func (a actionRule) validate() error {
 	if expr == "" || strings.HasPrefix(expr, "#") || strings.ContainsAny(a.Expr, "\r\n") {
 		return fmt.Errorf("Enter one condition expression")
 	}
-	if len(a.Name) > 160 || strings.ContainsAny(a.Name, "\r\n") {
-		return fmt.Errorf("Use a single-line name up to 160 bytes")
+	if len(a.Name) > 160 || strings.IndexFunc(a.Name, unicode.IsControl) >= 0 || (a.Name != "" && strings.TrimSpace(a.Name) == "") {
+		return fmt.Errorf("Use a nonblank single-line name up to 160 bytes or omit it")
 	}
 	if a.Action != "skip" && (a.SkipManaged || a.SkipRate) {
 		return fmt.Errorf("Choose Skip before selecting protections")
@@ -71,22 +72,65 @@ func (a actionRule) validate() error {
 	return nil
 }
 
+// Fold whitespace between tokens without changing regexes or quoted values.
+// Leave hash-delimited raw strings alone, as they can contain embedded quotes.
+func conditionKey(expr string) string {
+	expr = strings.TrimSpace(expr)
+	if !strings.Contains(expr, "  ") && !strings.Contains(expr, "\t") || strings.Contains(expr, "r#") {
+		return expr
+	}
+	var b strings.Builder
+	quoted, raw, space := false, false, false
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if !quoted && (c == ' ' || c == '\t') {
+			if !space {
+				b.WriteByte(' ')
+			}
+			space = true
+			continue
+		}
+		space = false
+		b.WriteByte(c)
+		if quoted && !raw && c == '\\' && i+1 < len(expr) {
+			i++
+			b.WriteByte(expr[i])
+		} else if c == '"' {
+			quoted = !quoted
+			raw = quoted && i > 0 && expr[i-1] == 'r'
+		}
+	}
+	return b.String()
+}
+
 func (w *WAF) parseActions(data []byte) ([]byte, error) {
 	lines := bytes.Split(data, []byte("\n"))
 	number := 0
 	ids := map[string]bool{}
+	names := map[string]int{}
+	seen := map[actionRule]int{}
 	for i, line := range lines {
 		raw := bytes.TrimSpace(line)
 		if len(raw) == 0 || raw[0] == '#' {
 			continue
 		}
 		number++
-		if raw[0] != '{' {
-			continue
-		}
-		var a actionRule
-		if err := decodeSettings(bytes.NewReader(raw), &a); err != nil {
-			return nil, fmt.Errorf("waf: line %d: Invalid rule options", i+1)
+		a := actionRule{Action: "block"}
+		if raw[0] == '{' {
+			a = actionRule{}
+			if err := decodeSettings(bytes.NewReader(raw), &a); err != nil {
+				return nil, fmt.Errorf("waf: line %d: Invalid rule options", i+1)
+			}
+			if err := a.validate(); err != nil {
+				return nil, fmt.Errorf("waf: line %d: %w", i+1, err)
+			}
+			if w.actions == nil {
+				w.actions = map[int]actionRule{}
+			}
+			w.actions[number] = a
+			lines[i] = []byte(a.Expr)
+		} else {
+			a.Expr = string(raw)
 		}
 		if a.ID != "" {
 			if !validRuleID.MatchString(a.ID) || ids[a.ID] {
@@ -94,14 +138,20 @@ func (w *WAF) parseActions(data []byte) ([]byte, error) {
 			}
 			ids[a.ID] = true
 		}
-		if err := a.validate(); err != nil {
-			return nil, fmt.Errorf("waf: line %d: %w", i+1, err)
+		if a.Name != "" {
+			name := strings.ToLower(strings.Join(strings.Fields(a.Name), " "))
+			if first := names[name]; first != 0 {
+				return nil, fmt.Errorf("waf: line %d: Name already used by rule %d. Choose a unique name.", i+1, first)
+			}
+			names[name] = number
 		}
-		if w.actions == nil {
-			w.actions = map[int]actionRule{}
+		// Metadata and logging preferences don't make a second enforcement rule distinct.
+		a.ID, a.Name, a.Disabled, a.Quiet = "", "", false, false
+		a.Expr = conditionKey(a.Expr)
+		if first := seen[a]; first != 0 {
+			return nil, fmt.Errorf("waf: line %d: Duplicate of rule %d. Change the condition or action settings.", i+1, first)
 		}
-		w.actions[number] = a
-		lines[i] = []byte(a.Expr)
+		seen[a] = number
 	}
 	return bytes.Join(lines, []byte("\n")), nil
 }

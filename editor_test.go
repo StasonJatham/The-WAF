@@ -68,7 +68,7 @@ func TestPathIndexOrder(t *testing.T) {
 	if err := w.compile([]byte(`http.request.uri.path matches "^/one"
 http.request.uri.path eq "/one"
 http.request.uri.path eq "/two"
-http.request.uri.path eq "/two"
+{"Action":"log","Expr":"http.request.uri.path eq \"/two\""}
 http.request.uri.path contains "two"
 (http.request.uri.path eq "/three" and http.request.method eq "POST")`)); err != nil {
 		t.Fatal(err)

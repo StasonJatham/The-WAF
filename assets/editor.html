@@ -303,7 +303,7 @@ details label{margin-top:10px}
 <section>
 <div id="workflow">
 <div class="row"><h2 id="title" tabindex="-1"></h2><span class="spacer"></span><label class="tick"><input type="checkbox" id="enabled">Enabled</label><button id="duplicate" class="link">Duplicate</button></div>
-<label>Rule name<input id="ruleName" placeholder="e.g. Limit login attempts" maxlength="120"></label>
+<label>Rule name (optional)<input id="ruleName" placeholder="Choose a unique name" maxlength="160"></label>
 </div>
 <div class="row matchHeading"><h2>When requests match</h2><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
 <div id="conditions"></div>
@@ -374,21 +374,19 @@ const fields={
 const operators={eq:'equals',ne:'does not equal',contains:'contains',matches:'matches regex',wildcard:'wildcard','strict wildcard':'strict wildcard'}
 let key='',base='',lines=[],indices=[],current=0,version=0,timer,parts=[],running=false,debugID=0
 const pageSize=30
-let offset=0,valid=new Set()
+let offset=0,checked=true
 const source=()=>lines.join('\n')
-let revision='',original=[],edits=new Set(),pending=new Set()
+let revision='',original=[],edits=new Set()
 const dirty=()=>lines.length!==original.length||edits.size>0
 function track(line){
  if(lines[line]===original[line])edits.delete(line)
  else edits.add(line)
- if(valid.has(lines[line]))pending.delete(line)
- else pending.add(line)
+ checked=false
 }
 function checkpoint(){
  original=lines.slice()
  edits.clear()
- pending.clear()
- valid=new Set(indices.map(i=>lines[i]))
+ checked=true
 }
 async function api(path,body){
  const res=await fetch('/'+path,{method:body?'POST':'GET',headers:{'X-WAF-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -445,7 +443,7 @@ function readAction(){
  const a={Expr:ui.expr.value,Action:ui.action.value}
  const id=unpack(lines[indices[current]]).ID
  if(id)a.ID=id
- if(ui.ruleName.value.trim())a.Name=ui.ruleName.value.trim()
+ if(ui.ruleName.value)a.Name=ui.ruleName.value.trim()||ui.ruleName.value
  if(!ui.enabled.checked)a.Disabled=true
  if(!ui.record.checked)a.Quiet=true
  const number=el=>/^\d+$/.test(el.value.trim())?Number(el.value):0
@@ -498,7 +496,16 @@ ui.duplicate.onclick=()=>{
  const pos=indices[current]+1
  const a=unpack(lines[pos-1])
  delete a.ID
- a.Name=((a.Name||'Rule '+(current+1))+' copy').slice(0,120)
+ const nameKey=s=>s.trim().replace(/\s+/g,' ').toLowerCase()
+ const used=new Set(indices.map(i=>nameKey(unpack(lines[i]).Name||'')))
+ const stem=Array.from(a.Name||'Rule '+(current+1))
+ const encoder=new TextEncoder()
+ for(let n=1;;n++){
+  const suffix=n===1?' copy':' copy '+n
+  while(encoder.encode(stem.join('')+suffix).length>160)stem.pop()
+  a.Name=stem.join('')+suffix
+  if(!used.has(nameKey(a.Name)))break
+ }
  a.Disabled=true
  lines.splice(pos,0,JSON.stringify(a))
  indices=indices.map(i=>i>=pos?i+1:i)
@@ -583,9 +590,8 @@ ui.next.onclick=()=>{offset+=pageSize;list();ui.list.scrollTop=0}
 function reveal(){
  // Changes to order or length can shift every line, including comments.
  edits.clear()
- pending.clear()
+ checked=false
  lines.forEach((text,i)=>{if(text!==original[i])edits.add(i)})
- for(const line of indices)if(!valid.has(lines[line]))pending.add(line)
  ui.search.value=ui.filter.value=''
  offset=Math.floor(current/pageSize)*pageSize
  show()
@@ -1032,8 +1038,8 @@ function validate(){
   ui.jump.textContent='Go to rule '+(i+1)
   ui.jump.onclick=()=>{current=i;reveal();ui.title.focus()}
  }
- const changedLines=[...pending]
- for(const line of changedLines){
+ if(!checked){
+  const line=indices[current]
   const text=unpack(lines[line]).Expr.trim()
   if(!text||text.startsWith('#')||/[\r\n]/.test(lines[line])){
    invalid(indices.indexOf(line),'Enter one expression on a single line.');return
@@ -1050,22 +1056,22 @@ function validate(){
   ui.save.disabled=!dirty()
   message(ui.status,'✓ Rules valid'+(dirty()?' · Saving resets per-rule counters and penalties':' · Active'))
  }
- if(!pending.size){ready();return}
+ if(checked||!dirty()){ready();return}
  message(ui.status,'Checking rules…')
  timer=setTimeout(async()=>{
   try{
-   await api('validate',{Source:changedLines.map(line=>lines[line]).join('\n')})
+   // Unchanged rules can conflict with a draft, even when each line is valid alone.
+   await api('validate',{Source:source()})
    if(id!==version)return
-   for(const line of changedLines)valid.add(lines[line])
-   pending.clear()
+   checked=true
    ready()
   }catch(err){
    if(id!==version)return
    const m=/^waf: line (\d+): /.exec(err.message)
    if(!m){message(ui.status,err.message,true);return}
-   invalid(indices.indexOf(changedLines[Number(m[1])-1]),err.message.slice(m[0].length))
+   invalid(indices.indexOf(Number(m[1])-1),err.message.slice(m[0].length))
   }
- },140)
+ },100)
 }
 ui.add.onclick=()=>{
  const pos=indices.at(-1)+1

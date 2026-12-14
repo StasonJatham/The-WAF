@@ -121,12 +121,9 @@ func (w *WAF) compile(data []byte) error {
 	if len(data) == 0 {
 		return fmt.Errorf("empty rules file")
 	}
-	if bytes.Contains(data, []byte("{")) {
-		var err error
-		data, err = w.parseActions(data)
-		if err != nil {
-			return err
-		}
+	data, err := w.parseActions(data)
+	if err != nil {
+		return err
 	}
 	if err := validateKeys(data); err != nil {
 		return err

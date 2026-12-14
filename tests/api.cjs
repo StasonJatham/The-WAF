@@ -72,6 +72,12 @@ async function live(path,status){
   assert.equal((await call('GET','/rules',200)).data[0].ID,created.data.ID)
   assert.deepEqual((await call('GET',url,200)).data,created.data)
   await live('/rest-test',403)
+  await call('POST','/rules',422,{...rule,Name:'REST copy',Disabled:true})
+  await call('POST','/rules',422,{...rule,Name:'  Rest   DEMO ',Expr:'ssl'})
+  await call('PATCH',url,422,{Expr:list.data[0].Expr})
+  const duplicate={Source:rule.Expr+'\n'+JSON.stringify(rule)}
+  await call('POST','/policy/validate',422,duplicate)
+  await call('PUT','/policy',422,duplicate)
   await call('PATCH',url,412,{Disabled:true},list.etag)
   await call('PATCH',url,400,{Unknown:true})
   await call('PATCH',url,422,{Expr:'not a valid expression'})
