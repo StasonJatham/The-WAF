@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href=".env.example">Example .env</a> ·
   <a href="#rule-editor-and-request-debugger">Editor</a> ·
   <a href="#proxy-your-application">Proxy setup</a> ·
   <a href="#rule-examples">Examples</a> ·
@@ -21,6 +22,7 @@ Install Git and Docker with the Compose plugin. The build runs inside Docker. Th
 ```sh
 git clone https://github.com/StasonJatham/The-WAF.git
 cd The-WAF
+cp -n .env.example .env
 docker compose up -d --build
 ./smoke.sh
 ```
@@ -41,7 +43,7 @@ Run `docker compose down` to stop. The policy stays in [config/rules.txt](config
 
 ## Rule editor and request debugger
 
-The editor is off until you set a secret. From a fresh checkout, create your local configuration and generate a key.
+The editor is off until you set a secret. If you skipped the [example configuration](.env.example) in the quickstart, the first command copies it without overwriting an existing `.env`.
 
 ```sh
 cp -n .env.example .env
