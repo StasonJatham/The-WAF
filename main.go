@@ -1,0 +1,337 @@
+package main
+
+/*
+#cgo LDFLAGS: -lwaf -ldl -lm -lpthread
+#include <stdint.h>
+void *waf_new(void*, size_t, uint64_t*, char*);
+int waf_check(void*, void*, size_t);
+void waf_free(void*);
+*/
+import "C"
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/binary"
+	"fmt"
+	"html/template"
+	"math/bits"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
+	caddycmd "github.com/caddyserver/caddy/v2/cmd"
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	_ "github.com/caddyserver/caddy/v2/modules/standard"
+)
+
+func main() { caddycmd.Main() }
+
+//go:embed assets/logo.svg
+var logo []byte
+
+//go:embed assets/block.html
+var blockPage []byte
+
+//go:embed assets/fobidden.html
+var testPage []byte
+
+const demoTarget = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm"
+
+// Render once at startup. The proxy never fetches a configured URL.
+func embedPage(targets string) ([]byte, error) {
+	if strings.TrimSpace(targets) == "" {
+		targets = strings.TrimSuffix(strings.Repeat(demoTarget+",", 20), ",")
+	}
+	type frame struct{ Src, Label string }
+	var frames []frame
+	for i, item := range strings.Split(targets, ",") {
+		raw := strings.TrimSpace(item)
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " \t\r\n\\") {
+			return nil, fmt.Errorf("BLOCK_TARGETS entry %d must be an absolute HTTPS URL without credentials", i+1)
+		}
+		frames = append(frames, frame{u.String(), u.Host})
+	}
+	t, err := template.New("fobidden").Parse(string(testPage))
+	if err != nil {
+		return nil, err
+	}
+	var page bytes.Buffer
+	if err = t.Execute(&page, frames); err != nil {
+		return nil, err
+	}
+	return page.Bytes(), nil
+}
+
+type WAF struct {
+	File   string `json:"file"`
+	editor *editor
+	page   []byte
+	handle unsafe.Pointer
+	mask   uint64
+}
+
+func init() {
+	caddy.RegisterModule(WAF{})
+	httpcaddyfile.RegisterDirective("waf", func(h httpcaddyfile.Helper) ([]httpcaddyfile.ConfigValue, error) {
+		h.Next()
+		var w WAF
+		if !h.AllArgs(&w.File) || h.NextBlock(0) {
+			return nil, h.ArgErr()
+		}
+		return h.NewRoute(nil, &w), nil
+	})
+}
+
+func (WAF) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{ID: "http.handlers.waf", New: func() caddy.Module { return new(WAF) }}
+}
+
+func (w *WAF) Provision(caddy.Context) error {
+	data, err := os.ReadFile(w.File)
+	if err != nil {
+		return err
+	}
+	switch os.Getenv("BLOCK_PAGE") {
+	case "", "default":
+		w.page = bytes.Replace(blockPage, []byte("<!-- logo -->"), logo, 1)
+	case "fobidden":
+		w.page, err = embedPage(os.Getenv("BLOCK_TARGETS"))
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("BLOCK_PAGE must be default or fobidden")
+	}
+	if err := w.compile(data); err != nil {
+		return err
+	}
+	if key := os.Getenv("WAF_UI_SECRET"); key != "" {
+		if err := w.startEditor(key, string(data)); err != nil {
+			w.Cleanup()
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *WAF) compile(data []byte) error {
+	if len(data) == 0 {
+		return fmt.Errorf("empty rules file")
+	}
+	var msg [4096]C.char
+	var mask C.uint64_t
+	w.handle = C.waf_new(unsafe.Pointer(&data[0]), C.size_t(len(data)), &mask, &msg[0])
+	if w.handle == nil {
+		return fmt.Errorf("waf: %s", C.GoString(&msg[0]))
+	}
+	w.mask = uint64(mask)
+	return nil
+}
+
+func (w *WAF) Cleanup() error {
+	if e := w.editor; e != nil {
+		e.server.Close()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.closed = true
+	}
+	if w.handle != nil {
+		C.waf_free(w.handle)
+		w.handle = nil
+	}
+	return nil
+}
+
+type buffer []byte
+
+func (b *buffer) number(n int) { *b = binary.LittleEndian.AppendUint32(*b, uint32(n)) }
+func (b *buffer) str(s string) { b.number(len(s)); *b = append(*b, s...) }
+func (b *buffer) pairs(m map[string][]string, headers bool) {
+	b.number(len(m))
+	for k, vs := range m {
+		b.str(k)
+		if headers {
+			key := (*b)[len(*b)-len(k):]
+			for i, c := range key {
+				if c >= 'A' && c <= 'Z' {
+					key[i] = c + 32
+				}
+			}
+		}
+		b.number(len(vs))
+		for _, v := range vs {
+			b.str(v)
+		}
+	}
+}
+
+// Preserve escaped reserved bytes. Clean separators and dot segments only for matching.
+func normalize(r *http.Request) string {
+	raw, _, _ := strings.Cut(r.RequestURI, "?")
+	if !strings.HasPrefix(raw, "/") {
+		raw = r.URL.EscapedPath()
+	}
+	raw = strings.ReplaceAll(raw, "\\", "/")
+	if strings.Contains(raw, "%") {
+		const hex = "0123456789ABCDEF"
+		var out strings.Builder
+		out.Grow(len(raw))
+		// net/http has validated the percent escapes in the path.
+		for i := 0; i < len(raw); i++ {
+			if raw[i] != '%' || i+2 >= len(raw) {
+				out.WriteByte(raw[i])
+				continue
+			}
+			hi := strings.IndexByte(hex, raw[i+1])
+			lo := strings.IndexByte(hex, raw[i+2])
+			if hi < 0 {
+				hi = strings.IndexByte("0123456789abcdef", raw[i+1])
+			}
+			if lo < 0 {
+				lo = strings.IndexByte("0123456789abcdef", raw[i+2])
+			}
+			if hi < 0 || lo < 0 {
+				out.WriteByte('%')
+				continue
+			}
+			c := byte(hi*16 + lo)
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0 {
+				out.WriteByte(c)
+			} else {
+				out.WriteByte('%')
+				out.WriteByte(hex[hi])
+				out.WriteByte(hex[lo])
+			}
+			i += 2
+		}
+		raw = out.String()
+	}
+	clean := path.Clean(raw)
+	if clean != "/" && (strings.HasSuffix(raw, "/") || strings.HasSuffix(raw, "/.") || strings.HasSuffix(raw, "/..")) {
+		clean += "/"
+	}
+	return clean
+}
+
+var pool = sync.Pool{New: func() any { b := make(buffer, 0, 512); return &b }}
+
+func (w *WAF) match(r *http.Request) int {
+	b := pool.Get().(*buffer)
+	*b = (*b)[:0]
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	var normalized, uri string
+	if w.mask&((1<<1)|(1<<3)|(1<<9)) != 0 {
+		normalized = normalize(r)
+		if w.mask&((1<<3)|(1<<9)) != 0 {
+			uri = normalized
+			if r.URL.ForceQuery || r.URL.RawQuery != "" {
+				uri += "?" + r.URL.RawQuery
+			}
+		}
+	}
+	for mask := w.mask; mask != 0; mask &= mask - 1 {
+		switch bits.TrailingZeros64(mask) {
+		case 0:
+			b.str(r.Method)
+		case 1:
+			b.str(normalized)
+		case 2, 16:
+			b.str(r.URL.RawQuery)
+		case 3:
+			b.str(uri)
+		case 4:
+			host, _, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				host = strings.Trim(r.Host, "[]")
+			}
+			b.str(strings.ToLower(host))
+		case 5:
+			b.str(r.UserAgent())
+		case 6:
+			b.str(r.Referer())
+		case 7:
+			b.str(strings.Join(r.Header.Values("Cookie"), "; "))
+		case 8:
+			b.str(scheme)
+		case 9:
+			b.str(scheme + "://" + r.Host + uri)
+		case 10:
+			if r.ProtoMajor >= 2 {
+				b.str(strings.TrimSuffix(r.Proto, ".0"))
+			} else {
+				b.str(r.Proto)
+			}
+		case 11:
+			ip, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				ip = r.RemoteAddr
+			}
+			b.str(ip)
+		case 12:
+			if r.TLS != nil {
+				b.number(1)
+			} else {
+				b.number(0)
+			}
+		case 13:
+			b.pairs(r.Header, true)
+		case 14:
+			args := make(map[string][]string)
+			for pair := range strings.SplitSeq(r.URL.RawQuery, "&") {
+				if pair == "" {
+					continue
+				}
+				key, value, _ := strings.Cut(pair, "=")
+				args[key] = append(args[key], value)
+			}
+			b.pairs(args, false)
+		case 15:
+			b.str(r.URL.EscapedPath())
+		case 17:
+			b.str(r.RequestURI)
+		}
+	}
+	result := int(C.waf_check(w.handle, unsafe.Pointer(unsafe.SliceData(*b)), C.size_t(len(*b))))
+	if cap(*b) <= 65536 {
+		pool.Put(b)
+	}
+	return result
+}
+
+func (w *WAF) ServeHTTP(out http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	e := w.editor
+	if e != nil {
+		e.mu.RLock()
+	}
+	result := w.match(r)
+	if e != nil {
+		e.mu.RUnlock()
+	}
+	switch {
+	case result == 0:
+		return next.ServeHTTP(out, r)
+	case result > 0:
+		out.Header().Set("Content-Type", "text/html; charset=utf-8")
+		out.Header().Set("Cache-Control", "no-store")
+		out.WriteHeader(http.StatusForbidden)
+		if r.Method != "HEAD" {
+			_, err := out.Write(w.page)
+			return err
+		}
+	default:
+		http.Error(out, "Request evaluation failed", http.StatusBadRequest)
+	}
+	return nil
+}

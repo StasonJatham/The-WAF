@@ -1,0 +1,11 @@
+[package]
+name = "waf"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+path = "lib.rs"
+
+[dependencies]
+wirefilter = { package = "wirefilter-engine", git = "https://github.com/cloudflare/wirefilter", rev = "8273d21f28c6948f480e2eabd8a1ab29f1049907", default-features = false, features = ["regex"] }

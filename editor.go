@@ -1,0 +1,183 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed assets/editor.html
+var editorHTML []byte
+
+type editor struct {
+	server http.Server
+	mu     sync.RWMutex
+	writer sync.Mutex
+	closed bool
+	source string
+	key    [32]byte
+}
+
+func (w *WAF) startEditor(secret, source string) error {
+	listener, err := net.Listen("tcp", ":9090")
+	if err != nil {
+		return err
+	}
+	e := &editor{source: source, key: sha256.Sum256([]byte(secret))}
+	w.editor = e
+	e.server = http.Server{Handler: http.HandlerFunc(w.edit), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	go func() {
+		if err := e.server.Serve(listener); err != http.ErrServerClosed {
+			fmt.Fprintln(os.Stderr, "rule editor:", err)
+		}
+	}()
+	return nil
+}
+
+type draft struct {
+	Source  string
+	Base    string
+	Method  string
+	URL     string
+	IP      string
+	Headers string
+}
+
+// Construct a synthetic request only. Never contact the supplied URL.
+func (d draft) simulate(policy *WAF) (int, error) {
+	r, err := http.NewRequest(d.Method, d.URL, nil)
+	if err != nil || r.Host == "" || r.URL.User != nil || r.URL.Fragment != "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") {
+		return 0, fmt.Errorf("enter an HTTP or HTTPS URL with a host")
+	}
+	if net.ParseIP(d.IP) == nil {
+		return 0, fmt.Errorf("enter a valid client IP address")
+	}
+	r.RemoteAddr = net.JoinHostPort(d.IP, "1234")
+	r.RequestURI = r.URL.RequestURI()
+	if r.URL.Scheme == "https" {
+		r.TLS = &tls.ConnectionState{}
+	}
+	for line := range strings.SplitSeq(d.Headers, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(name) == "" {
+			return 0, fmt.Errorf("use Name: value for each header")
+		}
+		r.Header.Add(strings.TrimSpace(name), strings.TrimSpace(value))
+	}
+	n := policy.match(r)
+	if n < 0 {
+		return 0, fmt.Errorf("could not evaluate request")
+	}
+	return n, nil
+}
+
+func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
+	out.Header().Set("Cache-Control", "no-store")
+	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	if r.Method == "GET" && r.URL.Path == "/" {
+		out.Header().Set("Content-Type", "text/html; charset=utf-8")
+		out.Write(bytes.Replace(editorHTML, []byte("<!-- logo -->"), logo, 1))
+		return
+	}
+	e := w.editor
+	got := sha256.Sum256([]byte(r.Header.Get("X-WAF-Key")))
+	if subtle.ConstantTimeCompare(got[:], e.key[:]) != 1 {
+		http.Error(out, "Incorrect editor key", 401)
+		return
+	}
+	out.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(out)
+	if r.Method == "GET" && r.URL.Path == "/rules" {
+		e.mu.RLock()
+		source := e.source
+		e.mu.RUnlock()
+		enc.Encode(source)
+		return
+	}
+	if r.Method != "POST" || (r.URL.Path != "/validate" && r.URL.Path != "/save" && r.URL.Path != "/test") {
+		http.NotFound(out, r)
+		return
+	}
+	var d draft
+	if err := json.NewDecoder(http.MaxBytesReader(out, r.Body, 16<<20)).Decode(&d); err != nil || len(d.Source) > 4<<20 {
+		http.Error(out, "Invalid input or policy exceeds 4 MiB", 400)
+		return
+	}
+	var candidate WAF
+	if err := candidate.compile([]byte(d.Source)); err != nil {
+		http.Error(out, err.Error(), 422)
+		return
+	}
+	defer candidate.Cleanup()
+	match := 0
+	switch r.URL.Path {
+	case "/test":
+		n, err := d.simulate(&candidate)
+		if err != nil {
+			http.Error(out, err.Error(), 422)
+			return
+		}
+		match = n
+	case "/save":
+		if err := w.save(d, &candidate); err != nil {
+			http.Error(out, err.Error(), 409)
+			return
+		}
+	}
+	enc.Encode(match)
+}
+
+// Serialize writers separately so disk I/O never holds up proxy requests.
+func (w *WAF) save(d draft, candidate *WAF) error {
+	e := w.editor
+	e.writer.Lock()
+	defer e.writer.Unlock()
+	current, err := os.ReadFile(w.File)
+	if err != nil {
+		return err
+	}
+	if d.Base != e.source || string(current) != e.source {
+		return fmt.Errorf("Rules changed. Reload the editor for other saves or restart the container for external file edits.")
+	}
+	f, err := os.CreateTemp(filepath.Dir(w.File), ".rules-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(d.Source); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return fmt.Errorf("Editor is stopping")
+	}
+	if err = os.Rename(f.Name(), w.File); err != nil {
+		return err
+	}
+	w.handle, candidate.handle = candidate.handle, w.handle
+	w.mask = candidate.mask
+	e.source = d.Source
+	return nil
+}

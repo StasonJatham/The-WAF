@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firewall rules · The WAF</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.5 system-ui,sans-serif;color:#142d28;background:#f6f8f7;--line:#d8e1de;--green:#00694f}
+body,h1,h2,p{margin:0}
+[hidden]{display:none!important}
+nav,section,aside,form{background:white;border:1px solid var(--line);border-radius:12px}
+nav{border:0;border-bottom:1px solid var(--line);border-radius:0}
+.wrap{max-width:1170px;margin:auto;padding:0 28px}
+nav div,.row,.actions{display:flex;align-items:center;gap:12px}
+nav div{height:68px;font-size:19px;letter-spacing:-.6px}
+nav svg{width:34px;height:34px}
+.spacer{flex:1}
+h1{font-size:30px;letter-spacing:-1px;line-height:1.25}
+h2{font-size:17px;letter-spacing:-.35px}
+p,small,.muted{color:#5d716b;font-size:14px}
+button,input,textarea,select{font:inherit;font-size:14px;color:inherit;background:white;padding:9px 12px;border:1px solid #becdc7;border-radius:7px;min-width:0}
+button{font-weight:600;cursor:pointer;white-space:nowrap;line-height:20px}
+button:hover{background:#edf5f2}
+button:disabled{opacity:.68;cursor:default}
+.primary{color:white;background:var(--green);border-color:var(--green)}
+.primary:hover{background:#00523e}
+.link{border:0;color:var(--green);padding:6px}
+.danger,.error{color:#ad3024!important}
+:focus-visible{outline:3px solid #76d9b7;outline-offset:2px}
+input,textarea,select{display:block;width:100%;margin-top:5px;font-weight:400}
+textarea,code,.mono{font:14px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+textarea{resize:vertical}
+label{display:block;font-size:13px;font-weight:600;min-width:0}
+#login{max-width:410px;margin:12vh auto;padding:32px;display:grid;gap:18px}
+#login h1{font-size:25px}
+.head{margin:34px 0 24px;flex-wrap:wrap}
+.head p{margin-top:6px}
+.grid{display:grid;grid-template-columns:296px minmax(0,1fr);gap:20px;align-items:start;margin-bottom:50px}
+aside{overflow:hidden}
+#search{width:calc(100% - 32px);margin:0 16px 14px}
+#list{max-height:clamp(280px,54vh,780px);overflow:auto}
+#pages{border-top:1px solid var(--line);justify-content:space-between;font-size:13px}
+#pages button{padding:4px 10px}
+#status.error{font:13px/1.5 ui-monospace,monospace;background:#fff2ef;padding:10px;border-radius:6px;max-height:190px;overflow:auto}
+#jump{margin-top:5px}
+@media(min-width:1550px){.wrap{max-width:1370px}.grid{grid-template-columns:350px minmax(0,1fr)}}
+aside .row{padding:16px 18px}
+#list button{display:block;width:100%;text-align:left;border:0;border-top:1px solid #e6ece9;border-radius:0;padding:16px 18px;white-space:normal}
+#list button[aria-current=true]{background:#e8f6ef;box-shadow:inset 3px 0 var(--green)}
+#list code{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;color:#51665e;margin-top:8px}
+#list span{float:right;color:#9e3b2b;font-size:12px}
+section{container-type:inline-size;padding:22px 24px;margin-bottom:18px}
+.tabs{display:flex;gap:2px;border-radius:8px;background:#eff3f1;padding:3px}
+.tabs button{font-size:13px;background:none;border:1px solid transparent;padding:4px 10px;color:#536861}
+.tabs [aria-pressed=true]{color:var(--green);background:white;border-color:var(--line)}
+.condition{display:grid;grid-template-columns:minmax(170px,1fr) minmax(184px,1fr) minmax(0,1.55fr) auto;align-items:end;gap:10px;margin:16px 0 8px}
+.join{width:90px}
+#raw{margin:18px 0 6px}
+#expr[readonly]{background:#f6f8f7;border-color:#e2e8e5}
+#status,#result,#loginError{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green);font-size:14px}
+#status{margin-top:10px}
+.actions{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
+#request{display:grid;grid-template-columns:126px 1fr auto;gap:10px;align-items:end;margin:16px 0}
+summary{font-size:14px;cursor:pointer;color:var(--green);font-weight:600}
+details label{margin-top:10px}
+#result:not(:empty){border-radius:6px;padding:12px 14px;background:#edf8f1;margin-top:16px;font-weight:600}
+#result.error{background:#fff0eb}
+#browse{display:none}
+.condition button{width:44px;font-size:20px;padding:8px}
+.condition:not(:has(button)){grid-template-columns:minmax(170px,1fr) minmax(184px,1fr) minmax(0,1.55fr)}
+@container (max-width:660px){
+ .condition,.condition:not(:has(button)){grid-template-columns:1fr 1fr}
+ .condition label:nth-child(3){grid-column:1/-1}
+ .condition:has(button){grid-template-columns:1fr calc(50% - 59px) 44px}
+ .condition:has(button) label:nth-child(2){grid-column:2/4}
+ .condition:has(button) label:nth-child(3){grid-column:1/3}
+ #request{grid-template-columns:126px minmax(0,1fr)}
+ #request button{grid-column:1/-1}
+}
+@container (max-width:425px){
+ .condition,.condition:has(button),.condition:not(:has(button)){grid-template-columns:minmax(0,1fr) auto}
+ .condition:has(button) label:nth-child(2),.condition label{grid-column:1/-1}
+ .condition:has(button) label:nth-child(3){grid-column:1}
+ .condition:not(:has(button)){grid-template-columns:1fr}
+ #request{grid-template-columns:1fr}
+ .actions{gap:8px}
+ .actions button{padding-inline:9px}
+ .actions .long{display:none}
+ .actions .spacer{display:none}
+ #remove{margin-left:auto}
+}
+@container (max-width:340px){
+ section>.row{display:block}
+ .tabs{margin-top:10px}
+ .tabs button{flex:1}
+ .actions button{padding-inline:6px}
+}
+@media(max-width:1100px),(pointer:coarse){
+ button,input,select,summary{min-height:44px}
+ input,textarea,select{font-size:16px}
+ .tabs button{min-height:40px}
+ #pages button{min-width:44px}
+ label{font-size:14px}
+ summary{line-height:44px}
+}
+@media(max-width:1100px){
+ .wrap{padding:0 16px}
+ .grid{grid-template-columns:clamp(222px,27vw,275px) minmax(0,1fr);gap:16px}
+ section{padding:18px}
+ aside .row,#list button{padding:10px 12px}
+ aside .row{gap:4px}
+ #pages{font-size:12px}
+ #count{font-size:15px}
+ #list{max-height:62vh}
+ .head{margin:18px 0}
+ .head p{display:none}
+ h1{font-size:24px}
+}
+@media(max-width:739px){
+ .wrap{padding:0 12px}
+ nav div{height:56px}
+ nav svg{width:30px;height:30px}
+ .head{position:sticky;top:0;z-index:1;background:#f6f8f7;margin:0;padding:10px 0;gap:6px}
+ .head button{padding:8px 10px}
+ .head h1{font-size:20px;letter-spacing:-.6px}
+ .grid{grid-template-columns:minmax(0,1fr);gap:12px}
+ #count{display:none}
+ #browse{display:flex;align-items:center;gap:10px}
+ #browse:after{content:"";border:solid currentColor;border-width:0 2px 2px 0;width:6px;height:6px;transform:rotate(45deg);margin-bottom:3px}
+ #browse[aria-expanded=true]:after{transform:rotate(225deg);margin:4px 0 0}
+ aside:not(:has([aria-expanded=true])) #directory{display:none}
+ aside .row{padding:5px 12px}
+ #list{max-height:38vh}
+ #pages{font-size:14px}
+ section{padding:16px;margin-bottom:12px;scroll-margin-top:72px}
+ .tabs button{padding:6px 9px}
+ .actions{margin-top:14px;padding-top:12px}
+ #expr{height:6.5em}
+ main :focus,#status{scroll-margin-top:76px}
+}
+@media(max-width:525px){.head .long{display:none}}
+@media(max-width:360px){
+ .head h1{font-size:17px}
+ .head button{padding-inline:7px}
+ section{padding:12px}
+}
+</style>
+<nav><div class="wrap"><!-- logo --><strong>The WAF</strong><span class="spacer"></span><button hidden id="logout" class="link">Sign out</button></div></nav>
+<main class="wrap">
+<form id="login">
+<h1>Firewall rules</h1>
+<p>Enter the editor key configured in <code>WAF_UI_SECRET</code>.</p>
+<label>Editor key<input id="key" type="password" autocomplete="current-password" required></label>
+<div id="loginError" role="alert"></div>
+<button class="primary">Open editor</button>
+</form>
+<div id="app" hidden>
+<div class="row head"><div><h1>Firewall rules</h1><p>Requests are blocked on the first match, from top to bottom.</p></div><span class="spacer"></span>
+<button id="reset">Discard<span class="long"> changes</span></button><button id="save" class="primary" disabled>Save<span class="long"> changes</span></button></div>
+<div class="grid">
+<aside><div class="row"><button id="browse" class="link" aria-controls="directory" aria-expanded="false"></button><h2 id="count">Rules</h2><span class="spacer"></span><button id="add" class="link">＋ Add rule</button></div><div id="directory"><input type="search" id="search" placeholder="Find rule or number" aria-label="Find rule or number">
+<div id="list"></div>
+<div class="row" id="pages"><button id="prev" aria-label="Previous page">←</button><span id="range"></span><button id="next" aria-label="Next page">→</button></div></div></aside>
+<div>
+<section>
+<div class="row"><h2 id="title"></h2><span class="spacer"></span><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
+<div id="conditions"></div>
+<button id="more" class="link">＋ Add condition</button>
+<label id="raw">Expression<textarea rows="3" id="expr" spellcheck="false"></textarea></label>
+<div id="status" role="status"></div><button hidden class="link" id="jump"></button>
+<div class="actions"><button id="up">↑ <span class="long">Move </span>Up</button><button id="down">↓ <span class="long">Move </span>Down</button><span class="spacer"></span><button id="remove" class="link danger">Delete<span class="long"> rule</span></button></div>
+</section>
+<section>
+<h2>Request debugger</h2>
+<p>Test your draft without sending a network request.</p>
+<div id="request">
+<label>Method<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
+<label>Request URL<input id="url" type="url" value="https://example.com/fobidden"></label>
+<button id="test" class="primary" disabled>Test request</button>
+</div>
+<details><summary>Client IP and headers</summary>
+<label>Client IP<input id="ip" value="192.0.2.1"></label>
+<label>Headers · one per line<textarea id="headers" rows="2" placeholder="X-Waf-Test: block" spellcheck="false"></textarea></label>
+</details>
+<div role="status" id="result"></div>
+</section>
+</div>
+</div>
+</div>
+</main>
+<script>
+'use strict'
+const ui=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.id,el]))
+const fields={
+ 'http.request.uri.path':'URI path','http.request.method':'Method','http.host':'Hostname',
+ 'http.request.uri.query':'Query string','http.request.uri':'URI','http.request.full_uri':'Full URL',
+ 'http.user_agent':'User agent','http.cookie':'Cookie','http.referer':'Referer',
+ 'http.request.scheme':'Scheme','http.request.version':'HTTP version','ip.src':'Client IP','header':'Header'
+}
+const operators={eq:'equals',ne:'does not equal',contains:'contains',matches:'matches regex',wildcard:'wildcard','strict wildcard':'strict wildcard'}
+let key='',base='',lines=[],indices=[],current=0,version=0,timer,parts=[],running=false,debugID=0
+const pageSize=30
+let offset=0,valid=new Set()
+const source=()=>lines.join('\n')
+const dirty=()=>source()!==base
+async function api(path,body){
+ const res=await fetch('/'+path,{method:body?'POST':'GET',headers:{'X-WAF-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(!res.ok)throw Error((await res.text()).trim())
+ return res.json()
+}
+function message(node,text,error=false){
+ node.textContent=text
+ node.classList.toggle('error',error)
+}
+ui.login.onsubmit=async e=>{
+ e.preventDefault()
+ key=ui.key.value
+ try{
+  base=await api('rules')
+  ui.key.value=''
+  ui.login.hidden=true
+  ui.app.hidden=ui.logout.hidden=false
+  load()
+ }catch(err){message(ui.loginError,err.message,true)}
+}
+function load(){
+ lines=base.split('\n')
+ indices=lines.flatMap((s,i)=>s.trim()&&!s.trim().startsWith('#')?[i]:[])
+ valid=new Set(indices.map(i=>lines[i]))
+ ui.search.value=''
+ current=offset=0
+ show()
+}
+function list(){
+ ui.count.textContent='Rules ('+indices.length+')'
+ ui.browse.textContent=ui.count.textContent
+ ui.list.replaceChildren()
+ const query=ui.search.value.trim().toLowerCase()
+ const hits=[]
+ indices.forEach((line,i)=>{
+  if(!query||String(i+1)===query||lines[line].toLowerCase().includes(query))hits.push(i)
+ })
+ if(offset>=hits.length)offset=0
+ ui.pages.hidden=hits.length<=pageSize&&hits.length!==0
+ ui.prev.disabled=!offset
+ ui.next.disabled=offset+pageSize>=hits.length
+ ui.range.textContent=hits.length?(offset+1)+'–'+Math.min(offset+pageSize,hits.length)+' of '+hits.length:'No matches'
+ hits.slice(offset,offset+pageSize).forEach(i=>{
+  const line=indices[i]
+  const button=document.createElement('button')
+  button.setAttribute('aria-current',i===current)
+  const span=document.createElement('span'),code=document.createElement('code')
+  span.textContent='Block'
+  code.textContent=lines[line]||'Empty expression'
+  button.append(span,'Rule '+(i+1),code)
+  button.onclick=()=>{current=i;show();closeDirectory()}
+  ui.list.append(button)
+ })
+}
+ui.browse.onclick=()=>{
+ const open=ui.browse.getAttribute('aria-expanded')!=='true'
+ ui.browse.setAttribute('aria-expanded',open)
+ if(open)ui.list.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'})
+}
+function closeDirectory(){
+ if(!ui.browse.offsetWidth)return
+ ui.browse.setAttribute('aria-expanded',false)
+ ui.title.closest('section').scrollIntoView({block:'start'})
+}
+ui.search.oninput=()=>{offset=0;list()}
+ui.prev.onclick=()=>{offset-=pageSize;list();ui.list.scrollTop=0}
+ui.next.onclick=()=>{offset+=pageSize;list();ui.list.scrollTop=0}
+function reveal(){
+ ui.search.value=''
+ offset=Math.floor(current/pageSize)*pageSize
+ show()
+}
+function parse(text){
+ // Only offer the builder for expressions we can round-trip without losing grouping.
+ let s=text.trim()
+ if(s.startsWith('(')&&s.endsWith(')'))s=s.slice(1,-1).trim()
+ const rows=[]
+ const re=/(?:^| (and|or) )(?:([a-z._]+)|any\(http\.request\.headers\["([a-z0-9_-]+)"\]\[\*\]) (eq|ne|contains|matches|strict wildcard|wildcard) (r?"(?:[^"\\]|\\.)*"|[a-fA-F0-9:.]+)/y
+ while(re.lastIndex<s.length){
+  const m=re.exec(s)
+  if(!m)return null
+  const field=m[3]?'header':m[2],op=m[4]
+  if(m[3]){
+   if(s[re.lastIndex]!==')')return null
+   re.lastIndex++
+  }else if(!Object.hasOwn(fields,field)||field==='header')return null
+  let value=m[5]
+  if(field==='ip.src'){
+   if(!['eq','ne'].includes(op)||value.includes('"'))return null
+  }else if(value.startsWith('r"')){
+   if(op!=='matches'||value.slice(2,-1).includes('"'))return null
+   value=value.slice(2,-1)
+  }else{
+   if(!value.startsWith('"'))return null
+   try{value=JSON.parse(value)}catch{return null}
+   if(JSON.stringify(value)!==m[5]||/[\r\n]/.test(value))return null
+  }
+  rows.push({join:m[1],field,op,value,name:m[3]})
+ }
+ return rows.length?rows:null
+}
+function control(row,label,opts,value,change){
+ const wrap=document.createElement('label'),el=document.createElement(opts?'select':'input')
+ wrap.textContent=label
+ if(opts)for(const [v,name] of Object.entries(opts))el.add(new Option(name,v))
+ el.value=value
+ el.oninput=()=>change(el.value)
+ wrap.append(el)
+ row.append(wrap)
+ return el
+}
+function build(){
+ ui.conditions.replaceChildren()
+ parts.forEach((part,i)=>{
+  if(i)control(ui.conditions,'Join',{and:'AND',or:'OR'},part.join,v=>{part.join=v;compose()}).className='join'
+  const row=document.createElement('div')
+  row.className='condition'
+  ui.conditions.append(row)
+  control(row,'Field',fields,part.field,v=>{
+   part.field=v;part.op='eq';part.value='';part.name=''
+   build();compose()
+  })
+  control(row,'Operator',part.field==='ip.src'?{eq:'equals',ne:'does not equal'}:operators,part.op,v=>{part.op=v;compose()})
+  const value=control(row,'Value',null,part.value,v=>{part.value=v;compose()})
+  value.placeholder=part.field==='ip.src'?'192.0.2.1':'Enter a value'
+  if(parts.length>1){
+   const remove=document.createElement('button')
+   remove.textContent='×';remove.setAttribute('aria-label','Remove condition '+(i+1))
+   remove.onclick=()=>{parts.splice(i,1);build();compose()}
+   row.append(remove)
+  }
+  if(part.field==='header')control(ui.conditions,'Header name',null,part.name,v=>{part.name=v;compose()})
+ })
+}
+function compose(){
+ ui.expr.value=parts.map((p,i)=>{
+  let val=JSON.stringify(p.value)
+  if(p.field==='ip.src')val=p.value
+  else if(p.op==='matches'&&!p.value.includes('"'))val='r"'+p.value+'"'
+  const cmp=' '+p.op+' '+val
+  const expr=p.field==='header'?'any(http.request.headers['+JSON.stringify(p.name.trim().toLowerCase())+'][*]'+cmp+')':p.field+cmp
+  return (i?' '+p.join+' ':'')+expr
+ }).join('')
+ changed()
+}
+function mode(visual){
+ ui.expr.readOnly=visual
+ ui.builder.setAttribute('aria-pressed',visual)
+ ui.manual.setAttribute('aria-pressed',!visual)
+ ui.conditions.hidden=ui.more.hidden=!visual
+ if(visual)build()
+}
+function show(){
+ ui.title.textContent='Rule '+(current+1)
+ ui.expr.value=lines[indices[current]]
+ parts=parse(ui.expr.value)
+ mode(!!parts)
+ ui.up.disabled=!current
+ ui.down.disabled=current===indices.length-1
+ ui.remove.disabled=indices.length===1
+ validate()
+ const active=ui.list.querySelector('[aria-current=true]')
+ if(active){
+  const pos=active.getBoundingClientRect(),box=ui.list.getBoundingClientRect()
+  if(pos.top<box.top||pos.bottom>box.bottom)ui.list.scrollTop+=pos.top-box.top
+ }
+}
+ui.builder.onclick=()=>{
+ const parsed=parse(ui.expr.value)
+ if(!parsed&&ui.expr.value.trim()&&!confirm('This expression uses advanced syntax. Replace it with a new condition?'))return
+ parts=parsed||[{field:'http.request.uri.path',op:'eq',value:''}]
+ mode(true)
+ if(!parsed)compose()
+}
+ui.manual.onclick=()=>{mode(false);ui.expr.focus()}
+ui.more.onclick=()=>{parts.push({join:'and',field:'http.request.method',op:'eq',value:'GET'});build();compose()}
+ui.expr.oninput=changed
+function changed(){
+ lines[indices[current]]=ui.expr.value
+ validate()
+}
+function clearDebug(){debugID++;message(ui.result,'')}
+function validate(){
+ clearTimeout(timer)
+ const id=++version
+ clearDebug()
+ list()
+ ui.save.disabled=ui.test.disabled=true
+ ui.reset.disabled=!dirty()
+ ui.jump.hidden=true
+ function invalid(i,text){
+  message(ui.status,'Rule '+(i+1)+': '+text,true)
+  ui.jump.hidden=i===current
+  ui.jump.textContent='Go to rule '+(i+1)
+  ui.jump.onclick=()=>{current=i;reveal()}
+ }
+ const bad=indices.findIndex(i=>!lines[i].trim()||lines[i].trim().startsWith('#')||/[\r\n]/.test(lines[i]))
+ if(bad>=0){invalid(bad,'Enter one expression on a single line.');return}
+ const emptyHeader=indices.findIndex(i=>lines[i].includes('http.request.headers[""]'))
+ if(emptyHeader>=0){invalid(emptyHeader,'Enter a header name.');return}
+ const pending=indices.map(i=>lines[i]).filter(text=>!valid.has(text))
+ function ready(){
+  ui.test.disabled=false
+  ui.save.disabled=!dirty()
+  message(ui.status,'✓ All rules valid'+(dirty()?' · Unsaved changes':' · Active'))
+ }
+ if(!pending.length){ready();return}
+ message(ui.status,'Checking rules…')
+ timer=setTimeout(async()=>{
+  try{
+   await api('validate',{Source:pending.join('\n')})
+   if(id!==version)return
+   pending.forEach(text=>valid.add(text))
+   ready()
+  }catch(err){
+   if(id!==version)return
+   const m=/^waf: line (\d+): /.exec(err.message)
+   if(!m){message(ui.status,err.message,true);return}
+   invalid(indices.findIndex(i=>lines[i]===pending[Number(m[1])-1]),err.message.slice(m[0].length))
+  }
+ },140)
+}
+ui.add.onclick=()=>{
+ const pos=indices.at(-1)+1
+ lines.splice(pos,0,'http.request.uri.path eq "/example"')
+ indices.push(pos)
+ current=indices.length-1
+ reveal()
+ closeDirectory()
+}
+function move(step){
+ const a=indices[current],b=indices[current+step]
+ ;[lines[a],lines[b]]=[lines[b],lines[a]]
+ current+=step
+ reveal()
+}
+ui.up.onclick=()=>move(-1)
+ui.down.onclick=()=>move(1)
+ui.remove.onclick=()=>{
+ if(!confirm('Remove rule '+(current+1)+' from this draft?'))return
+ const pos=indices.splice(current,1)[0]
+ lines.splice(pos,1)
+ indices=indices.map(i=>i>pos?i-1:i)
+ current=Math.min(current,indices.length-1)
+ reveal()
+}
+ui.reset.onclick=()=>{if(confirm('Discard all unsaved changes?'))load()}
+ui.save.onclick=async()=>{
+ if(running)return
+ running=true
+ ui.app.inert=true
+ message(ui.status,'Saving…')
+ try{
+  const Source=source()
+  await api('save',{Source,Base:base})
+  base=Source
+  valid=new Set(indices.map(i=>lines[i]))
+  ui.save.disabled=ui.reset.disabled=true
+  message(ui.status,'✓ Saved · All rules active')
+ }catch(err){message(ui.status,err.message,true)}
+ finally{running=false;ui.app.inert=false}
+}
+ui.test.onclick=async()=>{
+ const id=++debugID
+ message(ui.result,'Testing…')
+ try{
+  const n=await api('test',{Source:source(),URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
+  if(id===debugID)message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed · No rules matched',!!n)
+ }catch(err){if(id===debugID)message(ui.result,err.message,true)}
+}
+for(const el of [ui.method,ui.url,ui.ip,ui.headers])el.oninput=clearDebug
+ui.logout.onclick=()=>location.reload()
+window.onbeforeunload=e=>{if((!ui.app.hidden&&dirty())||running){e.preventDefault();e.returnValue=true}}
+</script>
+</html>

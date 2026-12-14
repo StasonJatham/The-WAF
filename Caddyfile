@@ -1,0 +1,17 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	route {
+		waf /etc/caddy/policy/rules.txt
+		reverse_proxy {$UPSTREAM:127.0.0.1:9080}
+	}
+}
+
+# Local demo origin. Only the proxy port is published.
+:9080 {
+	bind 127.0.0.1
+	respond "origin reached"
+}

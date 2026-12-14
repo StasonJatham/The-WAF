@@ -1,0 +1,26 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  proxy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - run: ./smoke.sh
+      - name: Exercise the editor and debugger in Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.0
+          npx playwright install --with-deps chromium --only-shell
+          node tests/editor.cjs
+      - name: Check optional test page
+        env:
+          BLOCK_PAGE: fobidden
+        run: |
+          docker compose up -d
+          ./smoke.sh
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down

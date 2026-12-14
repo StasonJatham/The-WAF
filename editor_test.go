@@ -1,0 +1,70 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestEditor(t *testing.T) {
+	const base = "http.request.method eq \"POST\"\n"
+	file := filepath.Join(t.TempDir(), "rules.txt")
+	if err := os.WriteFile(file, []byte(base), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := WAF{File: file, editor: &editor{source: base, key: sha256.Sum256([]byte("test"))}}
+	if err := w.compile([]byte(base)); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Cleanup()
+	call := func(path, key string, d draft, want int) string {
+		t.Helper()
+		buf, _ := json.Marshal(d)
+		req := httptest.NewRequest("POST", path, bytes.NewReader(buf))
+		req.Header.Set("X-WAF-Key", key)
+		out := httptest.NewRecorder()
+		w.edit(out, req)
+		if out.Code != want {
+			t.Fatalf("%s: %d %s", path, out.Code, out.Body)
+		}
+		return out.Body.String()
+	}
+	d := draft{Source: base + "http.request.uri.path eq \"/new\"\n", Base: base, URL: "https://example.com/new", Method: "GET", IP: "192.0.2.1"}
+	call("/save", "", d, 401)
+	call("/save", "test", draft{Source: "unknown eq 42", Base: base}, 422)
+	if call("/test", "test", d, 200) != "2\n" {
+		t.Fatal("wrong draft match")
+	}
+	r := httptest.NewRequest("GET", "/new", nil)
+	if w.match(r) != 0 {
+		t.Fatal("draft became active")
+	}
+	call("/save", "test", d, 200)
+	call("/save", "test", d, 409)
+	data, err := os.ReadFile(file)
+	if err != nil || string(data) != d.Source || w.match(r) != 2 {
+		t.Fatal("save failed")
+	}
+}
+
+func TestPathIndexOrder(t *testing.T) {
+	var w WAF
+	if err := w.compile([]byte(`http.request.uri.path matches "^/one"
+http.request.uri.path eq "/one"
+http.request.uri.path eq "/two"
+http.request.uri.path eq "/two"
+http.request.uri.path contains "two"
+(http.request.uri.path eq "/three" and http.request.method eq "POST")`)); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Cleanup()
+	for path, want := range map[string]int{"/one": 1, "/two": 3, "/two-more": 5, "/three": 0} {
+		if got := w.match(httptest.NewRequest("GET", path, nil)); got != want {
+			t.Errorf("%s matched rule %d, want %d", path, got, want)
+		}
+	}
+}

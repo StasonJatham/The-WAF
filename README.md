@@ -1,0 +1,181 @@
+<p align="center"><img src="assets/logo.svg" width="76" height="76" alt=""></p>
+<h1 align="center">The WAF</h1>
+<p align="center">A single-container reverse proxy built with Caddy and Cloudflare’s Wirefilter.</p>
+
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#rule-editor-and-request-debugger">Editor</a> ·
+  <a href="#proxy-your-application">Proxy setup</a> ·
+  <a href="#rule-examples">Examples</a> ·
+  <a href="#settings">Settings</a>
+</p>
+
+The WAF checks incoming requests against a compiled set of rules. The first match returns a **403** page. Everything else goes to your application. Build rules visually, test them against a simulated request, and save changes without restarting the proxy.
+
+![The WAF rule builder with a POST request to /demo/private matching rule 2](docs/screenshots/editor.png)
+
+## Quickstart
+
+Install Git and Docker with the Compose plugin. The build runs inside Docker. The demo includes its own origin, so you can test it without an application server.
+
+```sh
+git clone https://github.com/StasonJatham/The-WAF.git
+cd The-WAF
+docker compose up -d --build
+./smoke.sh
+```
+
+Open [the demo origin](http://localhost:8080/) and [the blocked path](http://localhost:8080/fobidden), or try the sample policy from a terminal.
+
+```sh
+curl -i http://localhost:8080/                    # 200  origin reached
+curl -i http://localhost:8080/demo/private        # 200  GET is allowed
+curl -i -X POST http://localhost:8080/demo/private # 403  method and path match
+curl -i -H 'X-Waf-Test: block' http://localhost:8080/ # 403  header matches
+```
+
+Run `docker compose down` to stop. The policy stays in [config/rules.txt](config/rules.txt).
+
+> [!IMPORTANT]
+> The sample policy demonstrates three matches. Review the [supported rule language](#compatibility) and write rules for your application before deployment. Both published ports default to loopback. Use a TLS terminator for public traffic.
+
+## Rule editor and request debugger
+
+The editor is off until you set a secret. From a fresh checkout, create your local configuration and generate a key.
+
+```sh
+cp -n .env.example .env
+openssl rand -hex 24
+```
+
+Paste the generated key into `WAF_UI_SECRET` in `.env`. On Linux set `WAF_UID` to the numeric owner of the `config` directory, usually the output of `id -u`. Run `docker compose up -d`, open [the editor](http://localhost:9090/) and enter the key.
+
+1. Select **Rule 2**. The builder combines **Method equals POST** and **URI path equals /demo/private**.
+2. Enter `https://example.com/demo/private` in the debugger. Select **POST** and **Test request**. You should see **Blocked · Rule 2 matched**. Switch to **GET** and test again to see **Allowed**.
+3. Choose **Expression** to edit the rule directly. The compiler checks changes after a 140 ms typing pause. Errors disable testing and saving.
+4. Choose **Save changes** to apply the entire policy. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
+
+The debugger evaluates drafts locally as HTTP/1.1. It never contacts the supplied URL. Use **Client IP and headers** to simulate additional request fields.
+
+<details>
+<summary>See mobile editing and a live regex error</summary>
+
+<p>
+  <img src="docs/screenshots/mobile.png" width="32%" alt="Mobile builder with a valid path regex">
+  <img src="docs/screenshots/validation.png" width="65%" alt="Wirefilter identifies an unclosed character class in a draft rule">
+</p>
+
+</details>
+
+Keep the editor on a private network. The browser holds the key in memory until sign-out or refresh. The editor uses plain HTTP and container-network peers can reach it. Use an SSH tunnel for remote access. The editor accepts policies up to 4 MiB.
+
+## Proxy your application
+
+If needed, copy [.env.example](.env.example) to `.env`. Set `UPSTREAM`. Choose an address reachable **from the container**.
+
+| Application | Example value |
+| --- | --- |
+| Docker service on a shared network | `app:3000` |
+| Local service on Docker Desktop | `host.docker.internal:3000` |
+| HTTPS origin with a trusted certificate | `https://app.example.org` |
+
+Use a host and port or HTTPS origin without a path. Keep the application private so clients reach it through the proxy. The bundled listener serves HTTP. Put it behind a TLS terminator for public traffic.
+
+```sh
+docker compose up -d
+docker compose logs -f waf
+```
+
+### Docker without Compose
+
+Build once, then run with no mounted files. Replace the upstream with your application. Stop the Compose instance first if it uses the same port.
+
+```sh
+docker build -t thewaf:local .
+docker run --rm --name thewaf -p 127.0.0.1:8080:8080 \
+  -e UPSTREAM=host.docker.internal:3000 thewaf:local
+```
+
+For a read-only policy add `-v "$PWD/config:/etc/caddy/policy:ro"` before the image name. To enable persistent visual editing instead, use `-e WAF_UI_SECRET -p 127.0.0.1:9090:9090 -v "$PWD/config:/etc/caddy/policy"` with the secret exported in your shell. Make the directory writable by the runtime user (UID 65534 in the standalone image, or specify `--user`). Without a mount, edits survive a restart but disappear when the container is replaced.
+
+## Settings
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `UPSTREAM` | `127.0.0.1:9080` | Built-in demo origin |
+| `BLOCK_PAGE` | `default` | Self-contained 403 page. Set `fobidden` for the test page |
+| `BLOCK_TARGETS` | Empty | Comma-separated HTTPS iframe URLs for the test page |
+| `BIND_ADDRESS` | `127.0.0.1` | Compose host interface |
+| `PORT` | `8080` | Compose host port |
+| `WAF_UI_SECRET` | Empty | Key required for the editor API |
+| `UI_BIND_ADDRESS` | `127.0.0.1` | Compose editor interface |
+| `UI_PORT` | `9090` | Compose editor port |
+| `WAF_UID` | `1000` | Compose runtime user |
+
+### Block pages
+
+The default response is embedded in the binary and makes no external requests.
+
+<img src="docs/screenshots/blocked.png" width="580" alt="The WAF default 403 Request blocked page">
+
+#### Configure the optional test page
+
+Set `BLOCK_PAGE=fobidden` and leave `BLOCK_TARGETS` empty to reproduce this 20-tile example. Run `docker compose up -d` and open [the custom 403 page](http://localhost:8080/fobidden). The grid adapts to the available width.
+
+![The custom 403 page showing 20 square tiles in five columns, each playing the MDN flower video](docs/screenshots/custom.png)
+
+To use your own content, set both variables in `.env` and run `docker compose up -d` again.
+
+```dotenv
+BLOCK_PAGE=fobidden
+BLOCK_TARGETS=https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm,https://example.org/embed,https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm
+```
+
+`BLOCK_TARGETS` accepts only absolute HTTPS URLs without credentials. Use the provider’s iframe source URL, not a video ID or a watch page. Each entry creates one iframe in order, including duplicates. The example uses the same video twice and a placeholder URL once. Replace the placeholder with a real embed URL. Encode literal commas as `%2C`. Blank settings default to 20 copies of the MDN sample video.
+
+Use trusted embed URLs only. Visitors’ browsers load frames directly as they approach the viewport. Each frame has a direct link because sites can disallow framing or require features the sandbox restricts. Use [localhost for the demo](http://localhost:8080/fobidden). Invalid entries stop startup. The list applies to every block when `BLOCK_PAGE=fobidden`. The default page loads no external resources.
+
+## Rule examples
+
+Edit [config/rules.txt](config/rules.txt). Use one block expression per line. Blank lines and lines beginning with `#` are ignored.
+
+| Goal | Expression |
+| --- | --- |
+| Block a path and its descendants | `http.request.uri.path matches r"^/private(/.*)?$"` |
+| Restrict a method on one route | `http.request.method eq "POST" and http.request.uri.path eq "/demo/private"` |
+| Match any value of a repeated header | `any(http.request.headers["x-waf-test"][*] eq "block")` |
+| Match an exact path on one host | `http.host eq "app.example.org" and http.request.uri.path eq "/preview"` |
+| Match an example IP range | `ip.src in {192.0.2.0/24}` |
+
+For the first example, test `/private`, `/private/report` and `/privateer`. Only the first two should be blocked. For IP rules, check which peer the proxy actually sees.
+
+Compose mounts the policy directory read-write. For manual file edits, validate the new policy in a temporary container before replacing the running instance.
+
+```sh
+docker compose run --rm --no-deps waf validate --config /etc/caddy/Caddyfile &&
+  docker compose up -d --force-recreate waf
+```
+
+Empty policies, unknown fields, unsupported functions and invalid regexes fail startup. The active process keeps its compiled policy until you apply the edited file or save in the editor. Customize [the page](assets/block.html) or [logo](assets/logo.svg) and rebuild to change the embedded branding.
+
+## Compatibility
+
+This implements a subset of the [Rules language](https://developers.cloudflare.com/ruleset-engine/rules-language/). Wirefilter parses and compiles comparisons, logical expressions, sets, CIDRs, wildcards and regexes at startup. The middleware passes only fields referenced by the policy in one call per request.
+
+- Request fields include `http.host`, `http.user_agent`, `http.cookie`, `http.referer`, `ssl`, and `ip.src` (direct peer, including Docker or a proxy).
+- Under `http.request.` the fields are `method`, `scheme`, `version`, `full_uri`, `uri`, `uri.path`, `uri.query`, `uri.args` and `headers`. The URI, path and query also have `raw.` variants.
+- Functions include ASCII `lower` and `upper`, byte `len`, `starts_with`, `ends_with`, `any` and `all`.
+- Header keys are lowercase. Go handles Host separately. [Query values](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/http.request.uri.args/) stay encoded. Path matching decodes unreserved bytes, uppercases remaining escapes and cleans separators and dot segments. The proxy preserves the original upstream URI. Caddy parsing and [edge normalization](https://developers.cloudflare.com/rules/normalization/how-it-works/) can differ.
+- No body inspection, Cloudflare scores, managed lists, managed rules, challenge actions or response phases. Only the block action is implemented.
+
+## Browser checks
+
+After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and its Chromium headless shell installed. The suite creates a disposable container on random loopback ports. It checks live edits, restart persistence, invalid input, draft simulation, phone and tablet editing, and select label fit at 17 viewport widths with 10,003 rules. It uses the bundled sample rules as its starting policy.
+
+## Measurement
+
+```sh
+docker build --target benchmark --no-cache-filter benchmark --progress=plain .
+```
+
+Standalone exact URI path equalities use an index. Other expressions run in order up to the first match. The benchmark includes 5,000 exact paths and runs the allowed path with a no-op next handler, a single regex and the demo policy. It excludes network and upstream time. Go allocation counts exclude Rust. The normal image build runs the Go integration tests against the linked engine and validates the Caddyfile.

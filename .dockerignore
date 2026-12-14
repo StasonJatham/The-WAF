@@ -1,0 +1,14 @@
+*
+!go.mod
+!go.sum
+!*.go
+!engine/
+engine/*
+!engine/lib.rs
+!engine/Cargo.toml
+!engine/Cargo.lock
+!assets/
+!Caddyfile
+!config/
+config/*
+!config/rules.txt

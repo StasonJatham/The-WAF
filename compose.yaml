@@ -1,0 +1,21 @@
+services:
+  waf:
+    image: thewaf:local
+    build: .
+    user: "${WAF_UID:-1000}"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+      - "${UI_BIND_ADDRESS:-127.0.0.1}:${UI_PORT:-9090}:9090"
+    environment:
+      WAF_UI_SECRET: "${WAF_UI_SECRET:-}"
+      UPSTREAM: "${UPSTREAM:-127.0.0.1:9080}"
+      BLOCK_PAGE: "${BLOCK_PAGE:-default}"
+      BLOCK_TARGETS: "${BLOCK_TARGETS:-}"
+    volumes:
+      - ./config:/etc/caddy/policy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

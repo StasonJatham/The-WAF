@@ -1,0 +1,4 @@
+# Demo policy. Each matching line blocks the request.
+http.request.uri.path matches r"^/fobidden(/.*)?$"
+(http.request.method eq "POST" and http.request.uri.path eq "/demo/private")
+any(http.request.headers["x-waf-test"][*] eq "block")
