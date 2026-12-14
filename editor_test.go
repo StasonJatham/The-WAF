@@ -45,6 +45,14 @@ func TestEditor(t *testing.T) {
 	}
 	call("/save", "test", d, 200)
 	call("/save", "test", d, 409)
+	active := d
+	active.Source = ""
+	active.Revision = revision(d.Source)
+	if call("/test", "test", active, 200) != "2\n" {
+		t.Fatal("wrong live match")
+	}
+	active.Revision = revision(base)
+	call("/test", "test", active, 409)
 	data, err := os.ReadFile(file)
 	if err != nil || string(data) != d.Source || w.match(r) != 2 {
 		t.Fatal("save failed")
@@ -65,6 +73,24 @@ http.request.uri.path contains "two"
 	for path, want := range map[string]int{"/one": 1, "/two": 3, "/two-more": 5, "/three": 0} {
 		if got := w.match(httptest.NewRequest("GET", path, nil)); got != want {
 			t.Errorf("%s matched rule %d, want %d", path, got, want)
+		}
+	}
+}
+
+func TestExactOrder(t *testing.T) {
+	for _, extra := range []string{"", "\nhttp.request.uri.path matches \"^/later\""} {
+		var w WAF
+		if err := w.compile([]byte(`http.host eq "example.org"
+http.request.uri.path eq "/hit"
+http.request.method eq "GET"
+http.user_agent eq "test"` + extra)); err != nil {
+			t.Fatal(err)
+		}
+		defer w.Cleanup()
+		for path, want := range map[string]int{"http://example.org/hit": 1, "http://other.org/hit": 2, "http://other.org/miss": 3} {
+			if got := w.match(httptest.NewRequest("GET", path, nil)); got != want {
+				t.Errorf("%s matched rule %d, want %d", path, got, want)
+			}
 		}
 	}
 }

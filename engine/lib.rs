@@ -26,7 +26,7 @@ const FIELDS: &[&str] = &[
 struct Rules {
     scheme: Scheme,
     filters: Vec<(i32, Filter)>,
-    paths: HashMap<Vec<u8>, i32>,
+    exact: [HashMap<Vec<u8>, i32>; FIELDS.len()],
     mask: u64,
 }
 
@@ -159,7 +159,7 @@ fn compile(source: &str) -> Result<Rules, String> {
     let scheme = b.build();
     let mut mask = 0;
     let mut filters = Vec::new();
-    let mut paths = HashMap::new();
+    let mut exact: [HashMap<Vec<u8>, i32>; FIELDS.len()] = Default::default();
     let mut number = 0;
     for (i, line) in source.lines().enumerate() {
         let line = line.trim();
@@ -170,17 +170,16 @@ fn compile(source: &str) -> Result<Rules, String> {
             .parse(line)
             .map_err(|e| format!("line {}: {e}", i + 1))?;
         number += 1;
-        // Index only standalone path equality. Wirefilter resolves literal escapes and types.
+        // Index only standalone byte-string equality. Wirefilter resolves literal escapes and types.
         if let LogicalExpr::Comparison(cmp) = ast.expression()
             && let IdentifierExpr::Field(field) = cmp.lhs_expr().identifier()
-            && field.name() == "http.request.uri.path"
             && cmp.lhs_expr().indexes().is_empty()
             && let ComparisonOpExpr::Ordering {
                 op: OrderingOp::Equal,
                 rhs: ComparisonRhs::Literal(LiteralValue::Bytes(value)),
             } = cmp.operator()
         {
-            paths.entry(value.to_vec()).or_insert(number);
+            exact[field.index()].entry(value.to_vec()).or_insert(number);
             mask |= 1 << field.index();
             continue;
         }
@@ -197,7 +196,7 @@ fn compile(source: &str) -> Result<Rules, String> {
     Ok(Rules {
         scheme,
         filters,
-        paths,
+        exact,
         mask,
     })
 }
@@ -216,6 +215,19 @@ fn read<'a>(buf: &mut &'a [u8]) -> &'a [u8] {
 }
 
 fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
+    // Pure equality policies need neither a per-request execution context nor a scan.
+    if r.filters.is_empty() {
+        let mut hit = i32::MAX;
+        let mut fields = r.mask;
+        while fields != 0 {
+            let index = fields.trailing_zeros() as usize;
+            if let Some(&rule) = r.exact[index].get(read(&mut buf)) {
+                hit = hit.min(rule);
+            }
+            fields &= fields - 1;
+        }
+        return Some(if hit == i32::MAX { 0 } else { hit });
+    }
     let mut ctx = ExecutionContext::new(&r.scheme);
     let mut hit = 0;
     for field in r.scheme.fields() {
@@ -223,11 +235,6 @@ fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
             continue;
         }
         let value = match field.name() {
-            "http.request.uri.path" if !r.paths.is_empty() => {
-                let path = read(&mut buf);
-                hit = r.paths.get(path).copied().unwrap_or(0);
-                LhsValue::Bytes(path.into())
-            }
             "ip.src" => LhsValue::Ip(
                 std::str::from_utf8(read(&mut buf))
                     .ok()?
@@ -247,7 +254,18 @@ fn check(r: &Rules, mut buf: &[u8]) -> Option<i32> {
                 }
                 m.into()
             }
-            _ => LhsValue::Bytes(read(&mut buf).into()),
+            _ => {
+                let bytes = read(&mut buf);
+                if let Some(&rule) = r.exact[field.index()].get(bytes) {
+                    if rule == 1 {
+                        return Some(1);
+                    }
+                    if hit == 0 || rule < hit {
+                        hit = rule;
+                    }
+                }
+                LhsValue::Bytes(bytes.into())
+            }
         };
         ctx.set_field_value(field, value).ok()?;
     }

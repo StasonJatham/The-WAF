@@ -20,21 +20,26 @@ import (
 //go:embed assets/editor.html
 var editorHTML []byte
 
+var editorPage = bytes.Replace(editorHTML, []byte("<!-- logo -->"), logo, 1)
+
 type editor struct {
-	server http.Server
-	mu     sync.RWMutex
-	writer sync.Mutex
-	closed bool
-	source string
-	key    [32]byte
+	server   http.Server
+	mu       sync.RWMutex
+	writer   sync.Mutex
+	closed   bool
+	source   string
+	revision string
+	key      [32]byte
 }
+
+func revision(source string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(source))) }
 
 func (w *WAF) startEditor(secret, source string) error {
 	listener, err := net.Listen("tcp", ":9090")
 	if err != nil {
 		return err
 	}
-	e := &editor{source: source, key: sha256.Sum256([]byte(secret))}
+	e := &editor{source: source, revision: revision(source), key: sha256.Sum256([]byte(secret))}
 	w.editor = e
 	e.server = http.Server{Handler: http.HandlerFunc(w.edit), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
@@ -46,12 +51,13 @@ func (w *WAF) startEditor(secret, source string) error {
 }
 
 type draft struct {
-	Source  string
-	Base    string
-	Method  string
-	URL     string
-	IP      string
-	Headers string
+	Revision string
+	Source   string
+	Base     string
+	Method   string
+	URL      string
+	IP       string
+	Headers  string
 }
 
 // Construct a synthetic request only. Never contact the supplied URL.
@@ -90,7 +96,7 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	if r.Method == "GET" && r.URL.Path == "/" {
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
-		out.Write(bytes.Replace(editorHTML, []byte("<!-- logo -->"), logo, 1))
+		out.Write(editorPage)
 		return
 	}
 	e := w.editor
@@ -103,6 +109,7 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(out)
 	if r.Method == "GET" && r.URL.Path == "/rules" {
 		e.mu.RLock()
+		out.Header().Set("X-Policy-Revision", e.revision)
 		source := e.source
 		e.mu.RUnlock()
 		enc.Encode(source)
@@ -115,6 +122,22 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 	var d draft
 	if err := json.NewDecoder(http.MaxBytesReader(out, r.Body, 16<<20)).Decode(&d); err != nil || len(d.Source) > 4<<20 {
 		http.Error(out, "Invalid input or policy exceeds 4 MiB", 400)
+		return
+	}
+	if r.URL.Path == "/test" && d.Revision != "" {
+		e.mu.RLock()
+		if e.closed || d.Revision != e.revision || d.Source != "" {
+			e.mu.RUnlock()
+			http.Error(out, "Rules changed. Reload the editor before testing.", 409)
+			return
+		}
+		n, err := d.simulate(w)
+		e.mu.RUnlock()
+		if err != nil {
+			http.Error(out, err.Error(), 422)
+			return
+		}
+		enc.Encode(n)
 		return
 	}
 	var candidate WAF
@@ -133,10 +156,12 @@ func (w *WAF) edit(out http.ResponseWriter, r *http.Request) {
 		}
 		match = n
 	case "/save":
+		d.Revision = revision(d.Source)
 		if err := w.save(d, &candidate); err != nil {
 			http.Error(out, err.Error(), 409)
 			return
 		}
+		out.Header().Set("X-Policy-Revision", d.Revision)
 	}
 	enc.Encode(match)
 }
@@ -179,5 +204,6 @@ func (w *WAF) save(d draft, candidate *WAF) error {
 	w.handle, candidate.handle = candidate.handle, w.handle
 	w.mask = candidate.mask
 	e.source = d.Source
+	e.revision = d.Revision
 	return nil
 }

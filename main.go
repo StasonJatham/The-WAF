@@ -260,9 +260,13 @@ func (w *WAF) match(r *http.Request) int {
 		case 3:
 			b.str(uri)
 		case 4:
-			host, _, err := net.SplitHostPort(r.Host)
-			if err != nil {
-				host = strings.Trim(r.Host, "[]")
+			host := r.Host
+			if strings.Contains(host, ":") {
+				if h, _, err := net.SplitHostPort(host); err == nil {
+					host = h
+				} else {
+					host = strings.Trim(host, "[]")
+				}
 			}
 			b.str(strings.ToLower(host))
 		case 5:

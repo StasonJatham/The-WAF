@@ -142,3 +142,22 @@ func TestEmbedPage(t *testing.T) {
 		t.Fatal("mixed target order or escaping")
 	}
 }
+
+func BenchmarkHostPolicy(b *testing.B) {
+	var src strings.Builder
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&src, "http.host eq \"host%d.example.org\"\n", i)
+	}
+	var w WAF
+	if err := w.compile([]byte(src.String())); err != nil {
+		b.Fatal(err)
+	}
+	defer w.Cleanup()
+	r := httptest.NewRequest("GET", "http://host4999.example.org/", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		if w.match(r) != 5000 {
+			b.Fatal("wrong host match")
+		}
+	}
+}

@@ -5,25 +5,28 @@
 <title>Firewall rules · The WAF</title>
 <style>
 *{box-sizing:border-box}
-:root{font:15px/1.5 system-ui,sans-serif;color:#142d28;background:#f6f8f7;--line:#d8e1de;--green:#00694f}
+:root{font:15px/1.5 system-ui,sans-serif;color:oklch(25% .028 174);background:oklch(97% .006 165);--paper:oklch(99.8% .002 165);--line:oklch(88% .013 166);--green:oklch(43% .09 166)}
 body,h1,h2,p{margin:0}
 [hidden]{display:none!important}
-nav,section,aside,form{background:white;border:1px solid var(--line);border-radius:12px}
+nav,form,.grid{background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.grid{overflow:hidden}
+.grid>div{min-width:0}
+section+section{border-top:1px solid var(--line)}
 nav{border:0;border-bottom:1px solid var(--line);border-radius:0}
 .wrap{max-width:1170px;margin:auto;padding:0 28px}
 nav div,.row,.actions{display:flex;align-items:center;gap:12px}
-nav div{height:68px;font-size:19px;letter-spacing:-.6px}
+nav div{height:58px;font-size:19px;letter-spacing:-.6px}
 nav svg{width:34px;height:34px}
 .spacer{flex:1}
-h1{font-size:30px;letter-spacing:-1px;line-height:1.25}
+h1{font-size:26px;letter-spacing:-1px;line-height:1.25}
 h2{font-size:17px;letter-spacing:-.35px}
 p,small,.muted{color:#5d716b;font-size:14px}
-button,input,textarea,select{font:inherit;font-size:14px;color:inherit;background:white;padding:9px 12px;border:1px solid #becdc7;border-radius:7px;min-width:0}
+button,input,textarea,select{font:inherit;font-size:14px;color:inherit;background:var(--paper);padding:9px 12px;border:1px solid #becdc7;border-radius:7px;min-width:0}
 button{font-weight:600;cursor:pointer;white-space:nowrap;line-height:20px}
-button:hover{background:#edf5f2}
-button:disabled{opacity:.68;cursor:default}
-.primary{color:white;background:var(--green);border-color:var(--green)}
-.primary:hover{background:#00523e}
+button:enabled:hover{background:#edf5f2}
+button:disabled{background:transparent;color:#60746e;border-color:var(--line);cursor:default}
+.primary{color:var(--paper);background:var(--green);border-color:var(--green)}
+.primary:enabled:hover{background:#00523e}
 .link{border:0;color:var(--green);padding:6px}
 .danger,.error{color:#ad3024!important}
 :focus-visible{outline:3px solid #76d9b7;outline-offset:2px}
@@ -33,10 +36,10 @@ textarea{resize:vertical}
 label{display:block;font-size:13px;font-weight:600;min-width:0}
 #login{max-width:410px;margin:12vh auto;padding:32px;display:grid;gap:18px}
 #login h1{font-size:25px}
-.head{margin:34px 0 24px;flex-wrap:wrap}
+.head{margin:24px 0 18px;flex-wrap:wrap}
 .head p{margin-top:6px}
-.grid{display:grid;grid-template-columns:296px minmax(0,1fr);gap:20px;align-items:start;margin-bottom:50px}
-aside{overflow:hidden}
+.grid{display:grid;grid-template-columns:296px minmax(0,1fr);margin-bottom:36px}
+aside{overflow:hidden;background:oklch(98.4% .006 165);border-right:1px solid var(--line)}
 #search{width:calc(100% - 32px);margin:0 16px 14px}
 #list{max-height:clamp(280px,54vh,780px);overflow:auto}
 #pages{border-top:1px solid var(--line);justify-content:space-between;font-size:13px}
@@ -45,21 +48,29 @@ aside{overflow:hidden}
 #jump{margin-top:5px}
 @media(min-width:1550px){.wrap{max-width:1370px}.grid{grid-template-columns:350px minmax(0,1fr)}}
 aside .row{padding:16px 18px}
-#list button{display:block;width:100%;text-align:left;border:0;border-top:1px solid #e6ece9;border-radius:0;padding:16px 18px;white-space:normal}
-#list button[aria-current=true]{background:#e8f6ef;box-shadow:inset 3px 0 var(--green)}
-#list code{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;color:#51665e;margin-top:8px}
-#list span{float:right;color:#9e3b2b;font-size:12px}
-section{container-type:inline-size;padding:22px 24px;margin-bottom:18px}
+#list button{display:block;width:100%;text-align:left;border:0;border-top:1px solid #e6ece9;border-radius:0;background:transparent;padding:13px 18px;white-space:normal;font-size:13px;color:#51665e}
+#list button[aria-current=true]{background:oklch(93% .035 164);color:var(--green)}
+#list span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;overflow-wrap:anywhere;font-size:14px;color:#213e36;margin-top:3px}
+#list button:focus-visible{outline-offset:-3px}
+section{container-type:inline-size;padding:24px 26px}
 .tabs{display:flex;gap:2px;border-radius:8px;background:#eff3f1;padding:3px}
 .tabs button{font-size:13px;background:none;border:1px solid transparent;padding:4px 10px;color:#536861}
-.tabs [aria-pressed=true]{color:var(--green);background:white;border-color:var(--line)}
+.tabs [aria-pressed=true]{color:var(--green);background:var(--paper);border-color:var(--line)}
 .condition{display:grid;grid-template-columns:minmax(170px,1fr) minmax(184px,1fr) minmax(0,1.55fr) auto;align-items:end;gap:10px;margin:16px 0 8px}
 .join{width:90px}
 #raw{margin:18px 0 6px}
-#expr[readonly]{background:#f6f8f7;border-color:#e2e8e5}
+.actions button{font-size:13px}
+#expr{min-height:110px}
+#more{padding-inline:0}
+#status:empty,#loginError:empty{display:none}
+#result:not(:empty){border:1px solid var(--line)}
+#result.error{border-color:#f1cfc7}
+#result button{margin-left:10px;padding:3px 8px;min-height:32px}
+#result:not(:empty){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.actions .link:not(.danger){color:#445952}
 #status,#result,#loginError{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green);font-size:14px}
-#status{margin-top:10px}
-.actions{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
+#status{margin-top:10px;font-size:13px}
+.actions{margin-top:12px;gap:6px}
 #request{display:grid;grid-template-columns:126px 1fr auto;gap:10px;align-items:end;margin:16px 0}
 summary{font-size:14px;cursor:pointer;color:var(--green);font-weight:600}
 details label{margin-top:10px}
@@ -105,7 +116,7 @@ details label{margin-top:10px}
 }
 @media(max-width:1100px){
  .wrap{padding:0 16px}
- .grid{grid-template-columns:clamp(222px,27vw,275px) minmax(0,1fr);gap:16px}
+ .grid{grid-template-columns:clamp(222px,27vw,275px) minmax(0,1fr)}
  section{padding:18px}
  aside .row,#list button{padding:10px 12px}
  aside .row{gap:4px}
@@ -123,7 +134,8 @@ details label{margin-top:10px}
  .head{position:sticky;top:0;z-index:1;background:#f6f8f7;margin:0;padding:10px 0;gap:6px}
  .head button{padding:8px 10px}
  .head h1{font-size:20px;letter-spacing:-.6px}
- .grid{grid-template-columns:minmax(0,1fr);gap:12px}
+ .grid{grid-template-columns:minmax(0,1fr)}
+ aside{border-right:0;border-bottom:1px solid var(--line)}
  #count{display:none}
  #browse{display:flex;align-items:center;gap:10px}
  #browse:after{content:"";border:solid currentColor;border-width:0 2px 2px 0;width:6px;height:6px;transform:rotate(45deg);margin-bottom:3px}
@@ -132,7 +144,7 @@ details label{margin-top:10px}
  aside .row{padding:5px 12px}
  #list{max-height:38vh}
  #pages{font-size:14px}
- section{padding:16px;margin-bottom:12px;scroll-margin-top:72px}
+ section{padding:16px;scroll-margin-top:72px}
  .tabs button{padding:6px 9px}
  .actions{margin-top:14px;padding-top:12px}
  #expr{height:6.5em}
@@ -150,29 +162,29 @@ details label{margin-top:10px}
 <form id="login">
 <h1>Firewall rules</h1>
 <p>Enter the editor key configured in <code>WAF_UI_SECRET</code>.</p>
-<label>Editor key<input id="key" type="password" autocomplete="current-password" required></label>
+<label>Editor key<input id="key" autofocus type="password" autocomplete="current-password" required></label>
 <div id="loginError" role="alert"></div>
 <button class="primary">Open editor</button>
 </form>
 <div id="app" hidden>
-<div class="row head"><div><h1>Firewall rules</h1><p>Requests are blocked on the first match, from top to bottom.</p></div><span class="spacer"></span>
+<div class="row head"><div><h1>Firewall rules</h1><p>The first matching rule blocks the request.</p></div><span class="spacer"></span>
 <button id="reset">Discard<span class="long"> changes</span></button><button id="save" class="primary" disabled>Save<span class="long"> changes</span></button></div>
 <div class="grid">
-<aside><div class="row"><button id="browse" class="link" aria-controls="directory" aria-expanded="false"></button><h2 id="count">Rules</h2><span class="spacer"></span><button id="add" class="link">＋ Add rule</button></div><div id="directory"><input type="search" id="search" placeholder="Find rule or number" aria-label="Find rule or number">
+<aside><div class="row"><button id="browse" class="link" aria-controls="directory" aria-expanded="false"></button><h2 id="count">Rules</h2><span class="spacer"></span><button id="add" class="link">＋ Add rule</button></div><div id="directory"><input type="search" id="search" placeholder="Search by expression or number" aria-label="Search by expression or number">
 <div id="list"></div>
 <div class="row" id="pages"><button id="prev" aria-label="Previous page">←</button><span id="range"></span><button id="next" aria-label="Next page">→</button></div></div></aside>
 <div>
 <section>
-<div class="row"><h2 id="title"></h2><span class="spacer"></span><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
+<div class="row"><h2 id="title" tabindex="-1"></h2><span class="spacer"></span><div class="tabs"><button id="builder">Builder</button><button id="manual">Expression</button></div></div>
 <div id="conditions"></div>
 <button id="more" class="link">＋ Add condition</button>
-<label id="raw">Expression<textarea rows="3" id="expr" spellcheck="false"></textarea></label>
+<label id="raw">Rule expression<textarea rows="3" id="expr" spellcheck="false"></textarea></label>
 <div id="status" role="status"></div><button hidden class="link" id="jump"></button>
-<div class="actions"><button id="up">↑ <span class="long">Move </span>Up</button><button id="down">↓ <span class="long">Move </span>Down</button><span class="spacer"></span><button id="remove" class="link danger">Delete<span class="long"> rule</span></button></div>
+<div class="actions"><button id="up" class="link">↑ <span class="long">Move </span>Up</button><button id="down" class="link">↓ <span class="long">Move </span>Down</button><span class="spacer"></span><button id="remove" class="link danger">Delete<span class="long"> rule</span></button></div>
 </section>
 <section>
 <h2>Request debugger</h2>
-<p>Test your draft without sending a network request.</p>
+<p>Simulate a request locally. No traffic goes to the URL.</p>
 <div id="request">
 <label>Method<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
 <label>Request URL<input id="url" type="url" value="https://example.com/fobidden"></label>
@@ -202,10 +214,24 @@ let key='',base='',lines=[],indices=[],current=0,version=0,timer,parts=[],runnin
 const pageSize=30
 let offset=0,valid=new Set()
 const source=()=>lines.join('\n')
-const dirty=()=>source()!==base
+let revision='',original=[],edits=new Set(),pending=new Set()
+const dirty=()=>lines.length!==original.length||edits.size>0
+function track(line){
+ if(lines[line]===original[line])edits.delete(line)
+ else edits.add(line)
+ if(valid.has(lines[line]))pending.delete(line)
+ else pending.add(line)
+}
+function checkpoint(){
+ original=lines.slice()
+ edits.clear()
+ pending.clear()
+ valid=new Set(indices.map(i=>lines[i]))
+}
 async function api(path,body){
  const res=await fetch('/'+path,{method:body?'POST':'GET',headers:{'X-WAF-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
  if(!res.ok)throw Error((await res.text()).trim())
+ if(path==='rules'||path==='save')revision=res.headers.get('X-Policy-Revision')
  return res.json()
 }
 function message(node,text,error=false){
@@ -226,36 +252,41 @@ ui.login.onsubmit=async e=>{
 function load(){
  lines=base.split('\n')
  indices=lines.flatMap((s,i)=>s.trim()&&!s.trim().startsWith('#')?[i]:[])
- valid=new Set(indices.map(i=>lines[i]))
+ checkpoint()
  ui.search.value=''
  current=offset=0
  show()
+}
+function describe(text){
+ const rows=parse(text)
+ if(!rows)return text||'Empty expression'
+ return rows.map((r,i)=>(i?' '+r.join.toUpperCase()+' ':'')+(r.name||fields[r.field])+' '+operators[r.op]+' '+(r.value||'""')).join('')
 }
 function list(){
  ui.count.textContent='Rules ('+indices.length+')'
  ui.browse.textContent=ui.count.textContent
  ui.list.replaceChildren()
  const query=ui.search.value.trim().toLowerCase()
- const hits=[]
- indices.forEach((line,i)=>{
-  if(!query||String(i+1)===query||lines[line].toLowerCase().includes(query))hits.push(i)
+ const hits=query?[]:null
+ if(query)indices.forEach((line,i)=>{
+  if(String(i+1)===query||lines[line].toLowerCase().includes(query))hits.push(i)
  })
- if(offset>=hits.length)offset=0
- ui.pages.hidden=hits.length<=pageSize&&hits.length!==0
+ const total=hits?hits.length:indices.length
+ if(offset>=total)offset=0
+ ui.pages.hidden=total>0&&total<=pageSize
  ui.prev.disabled=!offset
- ui.next.disabled=offset+pageSize>=hits.length
- ui.range.textContent=hits.length?(offset+1)+'–'+Math.min(offset+pageSize,hits.length)+' of '+hits.length:'No matches'
- hits.slice(offset,offset+pageSize).forEach(i=>{
-  const line=indices[i]
+ ui.next.disabled=offset+pageSize>=total
+ ui.range.textContent=total?(offset+1)+'–'+Math.min(offset+pageSize,total)+' of '+total:'No matching rules'
+ for(let pos=offset;pos<Math.min(offset+pageSize,total);pos++){
+  const i=hits?hits[pos]:pos
   const button=document.createElement('button')
   button.setAttribute('aria-current',i===current)
-  const span=document.createElement('span'),code=document.createElement('code')
-  span.textContent='Block'
-  code.textContent=lines[line]||'Empty expression'
-  button.append(span,'Rule '+(i+1),code)
+  const summary=document.createElement('span')
+  summary.textContent=describe(lines[indices[i]])
+  button.append('Rule '+(i+1),summary)
   button.onclick=()=>{current=i;show();closeDirectory()}
   ui.list.append(button)
- })
+ }
 }
 ui.browse.onclick=()=>{
  const open=ui.browse.getAttribute('aria-expanded')!=='true'
@@ -271,6 +302,11 @@ ui.search.oninput=()=>{offset=0;list()}
 ui.prev.onclick=()=>{offset-=pageSize;list();ui.list.scrollTop=0}
 ui.next.onclick=()=>{offset+=pageSize;list();ui.list.scrollTop=0}
 function reveal(){
+ // Changes to order or length can shift every line, including comments.
+ edits.clear()
+ pending.clear()
+ lines.forEach((text,i)=>{if(text!==original[i])edits.add(i)})
+ for(const line of indices)if(!valid.has(lines[line]))pending.add(line)
  ui.search.value=''
  offset=Math.floor(current/pageSize)*pageSize
  show()
@@ -349,7 +385,7 @@ function compose(){
  changed()
 }
 function mode(visual){
- ui.expr.readOnly=visual
+ ui.raw.hidden=visual
  ui.builder.setAttribute('aria-pressed',visual)
  ui.manual.setAttribute('aria-pressed',!visual)
  ui.conditions.hidden=ui.more.hidden=!visual
@@ -363,6 +399,7 @@ function show(){
  ui.up.disabled=!current
  ui.down.disabled=current===indices.length-1
  ui.remove.disabled=indices.length===1
+ list()
  validate()
  const active=ui.list.querySelector('[aria-current=true]')
  if(active){
@@ -381,7 +418,11 @@ ui.manual.onclick=()=>{mode(false);ui.expr.focus()}
 ui.more.onclick=()=>{parts.push({join:'and',field:'http.request.method',op:'eq',value:'GET'});build();compose()}
 ui.expr.oninput=changed
 function changed(){
- lines[indices[current]]=ui.expr.value
+ const line=indices[current]
+ lines[line]=ui.expr.value
+ track(line)
+ const label=ui.list.querySelector('[aria-current=true] span')
+ if(label)label.textContent=describe(lines[line])
  validate()
 }
 function clearDebug(){debugID++;message(ui.result,'')}
@@ -389,39 +430,44 @@ function validate(){
  clearTimeout(timer)
  const id=++version
  clearDebug()
- list()
  ui.save.disabled=ui.test.disabled=true
- ui.reset.disabled=!dirty()
+ ui.reset.hidden=!dirty()
  ui.jump.hidden=true
  function invalid(i,text){
   message(ui.status,'Rule '+(i+1)+': '+text,true)
   ui.jump.hidden=i===current
   ui.jump.textContent='Go to rule '+(i+1)
-  ui.jump.onclick=()=>{current=i;reveal()}
+  ui.jump.onclick=()=>{current=i;reveal();ui.title.focus()}
  }
- const bad=indices.findIndex(i=>!lines[i].trim()||lines[i].trim().startsWith('#')||/[\r\n]/.test(lines[i]))
- if(bad>=0){invalid(bad,'Enter one expression on a single line.');return}
- const emptyHeader=indices.findIndex(i=>lines[i].includes('http.request.headers[""]'))
- if(emptyHeader>=0){invalid(emptyHeader,'Enter a header name.');return}
- const pending=indices.map(i=>lines[i]).filter(text=>!valid.has(text))
+ const changedLines=[...pending]
+ for(const line of changedLines){
+  const text=lines[line].trim()
+  if(!text||text.startsWith('#')||/[\r\n]/.test(lines[line])){
+   invalid(indices.indexOf(line),'Enter one expression on a single line.');return
+  }
+  if(text.includes('http.request.headers[""]')){
+   invalid(indices.indexOf(line),'Enter a header name.');return
+  }
+ }
  function ready(){
   ui.test.disabled=false
   ui.save.disabled=!dirty()
-  message(ui.status,'✓ All rules valid'+(dirty()?' · Unsaved changes':' · Active'))
+  message(ui.status,'✓ Rules valid'+(dirty()?' · Unsaved changes':' · Active'))
  }
- if(!pending.length){ready();return}
+ if(!pending.size){ready();return}
  message(ui.status,'Checking rules…')
  timer=setTimeout(async()=>{
   try{
-   await api('validate',{Source:pending.join('\n')})
+   await api('validate',{Source:changedLines.map(line=>lines[line]).join('\n')})
    if(id!==version)return
-   pending.forEach(text=>valid.add(text))
+   for(const line of changedLines)valid.add(lines[line])
+   pending.clear()
    ready()
   }catch(err){
    if(id!==version)return
    const m=/^waf: line (\d+): /.exec(err.message)
    if(!m){message(ui.status,err.message,true);return}
-   invalid(indices.findIndex(i=>lines[i]===pending[Number(m[1])-1]),err.message.slice(m[0].length))
+   invalid(indices.indexOf(changedLines[Number(m[1])-1]),err.message.slice(m[0].length))
   }
  },140)
 }
@@ -459,9 +505,10 @@ ui.save.onclick=async()=>{
   const Source=source()
   await api('save',{Source,Base:base})
   base=Source
-  valid=new Set(indices.map(i=>lines[i]))
-  ui.save.disabled=ui.reset.disabled=true
-  message(ui.status,'✓ Saved · All rules active')
+  checkpoint()
+  ui.save.disabled=true
+  ui.reset.hidden=true
+  message(ui.status,'✓ Saved · Rules active')
  }catch(err){message(ui.status,err.message,true)}
  finally{running=false;ui.app.inert=false}
 }
@@ -469,11 +516,20 @@ ui.test.onclick=async()=>{
  const id=++debugID
  message(ui.result,'Testing…')
  try{
-  const n=await api('test',{Source:source(),URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
-  if(id===debugID)message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed · No rules matched',!!n)
+  const policy=dirty()||!revision?{Source:source()}:{Revision:revision}
+  const n=await api('test',{...policy,URL:ui.url.value,Method:ui.method.value,IP:ui.ip.value,Headers:ui.headers.value})
+  if(id!==debugID)return
+  message(ui.result,n?'Blocked · Rule '+n+' matched':'Allowed · No rules matched',!!n)
+  if(n&&n!==current+1){
+   const open=document.createElement('button')
+   open.textContent='View rule '+n
+   open.onclick=()=>{current=n-1;reveal();ui.title.scrollIntoView({block:'center'});ui.title.focus({preventScroll:true})}
+   ui.result.append(open)
+  }
  }catch(err){if(id===debugID)message(ui.result,err.message,true)}
 }
 for(const el of [ui.method,ui.url,ui.ip,ui.headers])el.oninput=clearDebug
+ui.url.onkeydown=e=>{if(e.key==='Enter')ui.test.click()}
 ui.logout.onclick=()=>location.reload()
 window.onbeforeunload=e=>{if((!ui.app.hidden&&dirty())||running){e.preventDefault();e.returnValue=true}}
 </script>

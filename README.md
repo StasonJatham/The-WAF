@@ -57,7 +57,7 @@ Paste the generated key into `WAF_UI_SECRET` in `.env`. On Linux set `WAF_UID` t
 3. Choose **Expression** to edit the rule directly. The compiler checks changes after a 140 ms typing pause. Errors disable testing and saving.
 4. Choose **Save changes** to apply the entire policy. The editor checks for stale edits, replaces the file atomically and updates the running proxy.
 
-The debugger evaluates drafts locally as HTTP/1.1. It never contacts the supplied URL. Use **Client IP and headers** to simulate additional request fields.
+The debugger evaluates drafts locally as HTTP/1.1. For saved rules it reuses the active compiled policy. If another rule matches, **View rule** opens it directly. It never contacts the supplied URL. Use **Client IP and headers** to simulate additional request fields.
 
 <details>
 <summary>See mobile editing and a live regex error</summary>
@@ -182,4 +182,4 @@ After building `thewaf:local`, run `node tests/editor.cjs` with Playwright and i
 docker build --target benchmark --no-cache-filter benchmark --progress=plain .
 ```
 
-Standalone exact URI path equalities use an index. Other expressions run in order up to the first match. The benchmark includes 5,000 exact paths and runs the allowed path with a no-op next handler, a single regex and the demo policy. It excludes network and upstream time. Go allocation counts exclude Rust. The normal image build runs the Go integration tests against the linked engine and validates the Caddyfile.
+Standalone string equalities on fields such as host, method and URI path use per-field indexes. The first matching rule still wins across indexed and other expressions. The benchmark includes separate policies of 5,000 exact paths and 5,000 hostnames and runs the allowed path with a no-op next handler, a single regex and the demo policy. It excludes network and upstream time. Go allocation counts exclude Rust. The normal image build runs the Go integration tests against the linked engine and validates the Caddyfile.
